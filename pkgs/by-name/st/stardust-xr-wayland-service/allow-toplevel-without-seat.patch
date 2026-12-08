@@ -1,0 +1,158 @@
+Allow clients to map and move toplevels without binding wl_seat.
+Resolve the seat at map time so clients that bind before the first buffer
+commit still receive input.
+
+--- a/src/protocols/xdg/surface.rs
++++ b/src/protocols/xdg/surface.rs
+@@ -80,8 +80,8 @@
+ 
+ 		let toplevel_weak = Arc::downgrade(&toplevel);
+ 		let display = client.get::<Display>(ObjectId::DISPLAY).unwrap();
+-		let seat = display.seat.get().map(Arc::downgrade).unwrap_or_default();
+ 		let pid = dbg!(display.pid);
++		let display = Arc::downgrade(&display);
+ 		let configured = self.configured.clone();
+ 		let mut first_commit = true;
+ 		let message_tx = client.message_sink().clone();
+@@ -103,7 +103,10 @@
+ 			{
+ 				drop(mapped_lock);
+ 				let client = CLIENT.wait();
+-				let seat = seat.clone();
++				let seat = display
++					.upgrade()
++					.and_then(|display| display.seat.get().map(Arc::downgrade))
++					.unwrap_or_default();
+ 				let toplevel = toplevel.clone();
+ 				let spatial_token = pid
+ 					.and_then(|pid| get_env(pid).ok())
+@@ -137,12 +140,8 @@
+ 								.unwrap();
+ 						spatial_ref
+ 					};
+-					let Some(seat) = seat.upgrade() else {
+-						tracing::warn!("no seat available, cannot map toplevel");
+-						return;
+-					};
+ 					let mapped_inner =
+-						MappedInner::create(&seat, &toplevel, spatial_ref, auto_connect).await;
++						MappedInner::create(seat, &toplevel, spatial_ref, auto_connect).await;
+ 					let mut mapped_lock = toplevel.mapped.lock();
+ 					// *surface.panel_item.lock() = Arc::downgrade(&mapped_inner.panel_item);
+ 					mapped_lock.replace(mapped_inner);
+@@ -155,6 +154,7 @@
+ 						toplevel
+ 						.wl_surface()
+ 						.apply_buffered_surface_update_recursive();
++					tracing::debug!("Mapped xdg_toplevel");
+ 				});
+ 				return false;
+ 			}
+--- a/src/protocols/xdg/toplevel.rs
++++ b/src/protocols/xdg/toplevel.rs
+@@ -11,7 +11,7 @@
+ use parking_lot::Mutex;
+ use stardust_xr_fusion::spatial::SpatialRef;
+ use stardust_xr_panel_item::panel_item::SurfaceUpdateTarget;
+-use std::sync::Arc;
++use std::sync::{Arc, Weak};
+ use waynest::ObjectId;
+ pub use waynest_protocols::server::stable::xdg_shell::xdg_toplevel::*;
+ use waynest_server::Client as _;
+@@ -24,7 +24,7 @@
+ 	// TODO: add local panel item ui and make switching work by aborting the release task and
+ 	// recreating it with a new release point in the timeline
+ 	pub async fn create(
+-		seat: &Arc<Seat>,
++		seat: Weak<Seat>,
+ 		toplevel: &Arc<Toplevel>,
+ 		at: SpatialRef,
+ 		auto_insert: bool,
+--- a/src/protocols/xdg/backend.rs
++++ b/src/protocols/xdg/backend.rs
+@@ -59,13 +59,13 @@
+ 
+ impl XdgBackend {
+ 	pub fn new(
+-		seat: &Arc<Seat>,
++		seat: Weak<Seat>,
+ 		toplevel: &Arc<Toplevel>,
+ 		panel_shell: PanelShell,
+ 		output_spatial_ref: SpatialRef,
+ 	) -> Self {
+ 		let backend = Self {
+-			seat: Arc::downgrade(seat),
++			seat,
+ 			toplevel: Arc::downgrade(toplevel),
+ 			children: DashMap::new(),
+ 			panel_shell: OnceLock::from(panel_shell),
+@@ -82,14 +82,13 @@
+ 	/// opaque `impl Future` types of both functions against each other.
+ 	pub fn connect(
+ 		item_acceptor: PanelItemAcceptor,
+-		seat: &Arc<Seat>,
++		seat: Weak<Seat>,
+ 		toplevel: &Arc<Toplevel>,
+ 	) -> Pin<Box<dyn Future<Output = Arc<Node<XdgBackend>>> + Send + Sync>> {
+-		let seat = seat.clone();
+ 		let toplevel = toplevel.clone();
+ 		Box::pin(async move {
+ 			let (node, item_backend) = PanelItem::new_node(XdgBackend {
+-				seat: Arc::downgrade(&seat),
++				seat,
+ 				toplevel: Arc::downgrade(&toplevel),
+ 				children: DashMap::new(),
+ 				panel_shell: OnceLock::new(),
+@@ -115,17 +114,13 @@
+ 				let death_future = obj.death_notifier();
+ 				async move {
+ 					death_future.wait().await;
+-					let Some(seat) = seat.upgrade() else {
+-						tracing::warn!("seat gone, cannot switch panel shell");
+-						return;
+-					};
+ 					// The window closed while it was still in the acceptor: there is
+ 					// nothing left to hand a shell back to.
+ 					let Some(toplevel) = toplevel.upgrade() else {
+ 						tracing::debug!("toplevel gone, nothing to switch panel shell for");
+ 						return;
+ 					};
+-					let shell = PanelItemUi::create(output_spatial, &seat, &toplevel, false).await;
++					let shell = PanelItemUi::create(output_spatial, seat, &toplevel, false).await;
+ 					toplevel.switch_panel_shell(shell).await;
+ 				}
+ 			});
+--- a/src/panel_item_ui.rs
++++ b/src/panel_item_ui.rs
+@@ -133,12 +133,8 @@
+ 			tracing::warn!("failed to upgrade toplevel");
+ 			return;
+ 		};
+-		let Some(seat) = self.seat.upgrade() else {
+-			tracing::warn!("failed to upgrade seat");
+-			return;
+-		};
+ 		tracing::info!("connecting to new panel item acceptor");
+-		let obj = XdgBackend::connect(acceptor, &seat, &toplevel).await;
++		let obj = XdgBackend::connect(acceptor, self.seat.clone(), &toplevel).await;
+ 		toplevel.switch_panel_shell(obj).await;
+ 		self.replaced.store(true, Ordering::Relaxed);
+ 	}
+@@ -214,7 +210,7 @@
+ impl PanelItemUi {
+ 	pub async fn create(
+ 		at: SpatialRef,
+-		seat: &Arc<Seat>,
++		seat: Weak<Seat>,
+ 		toplevel: &Arc<Toplevel>,
+ 		auto_insert: bool,
+ 	) -> Arc<Node<XdgBackend>> {
+@@ -278,7 +274,7 @@
+ 		let acceptor_indicator = Lines::new(client, &field_spatial, vec![]).await.unwrap();
+ 		let query = ItemHandlerQuery::new(
+ 			Arc::downgrade(toplevel),
+-			Arc::downgrade(seat),
++			seat.clone(),
+ 			field_spatial_ref,
+ 			size,
+ 			auto_insert,

@@ -1,0 +1,27 @@
+Use an explicit DRM modifier only for images with supplied plane layouts.
+
+--- a/src/image/sys.rs
++++ b/src/image/sys.rs
+@@ -3046,16 +3046,17 @@
+             view_formats_vk,
+         } = fields1_vk;
+ 
+-        let drm_format_modifier_explicit_vk = (self.drm_format_modifiers.len() == 1).then(|| {
++        let drm_format_modifier_explicit_vk = (!plane_layouts_vk.is_empty()).then(|| {
+             ash::vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default()
+                 .drm_format_modifier(self.drm_format_modifiers[0])
+                 .plane_layouts(plane_layouts_vk)
+         });
+ 
+-        let drm_format_modifier_list_vk = (!self.drm_format_modifiers.len() > 1).then(|| {
+-            ash::vk::ImageDrmFormatModifierListCreateInfoEXT::default()
+-                .drm_format_modifiers(&self.drm_format_modifiers)
+-        });
++        let drm_format_modifier_list_vk =
++            (plane_layouts_vk.is_empty() && !self.drm_format_modifiers.is_empty()).then(|| {
++                ash::vk::ImageDrmFormatModifierListCreateInfoEXT::default()
++                    .drm_format_modifiers(&self.drm_format_modifiers)
++            });
+ 
+         let external_memory_vk = (!self.external_memory_handle_types.is_empty()).then(|| {
+             ash::vk::ExternalMemoryImageCreateInfo::default()
