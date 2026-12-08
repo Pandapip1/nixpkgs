@@ -2,56 +2,46 @@
 {
   name = "stardust-xr-flatland";
 
-  # Doesn't understand @polling_condition
-  skipTypeCheck = true;
-
   nodes.machine =
+    { lib, pkgs, ... }:
     {
-      lib,
-      pkgs,
-      config,
-      ...
-    }:
-
-    {
-      imports = [ ./common.nix ];
-
-      systemd.user.services.stardust-xr-flatland = {
-        wantedBy = [ "xdg-desktop-autostart.target" ];
-        requires = [ "stardust-xr-server.service" ];
-        after = [ "stardust-xr-server.service" ];
-        script = lib.getExe pkgs.stardust-xr-flatland;
-        environment.RUST_BACKTRACE = "full";
-      };
+      imports = [ ./wayland.nix ];
 
       systemd.user.services.test-wayland-app = {
-        wantedBy = [ "xdg-desktop-autostart.target" ];
-        requires = [ "stardust-xr-flatland.service" ];
-        after = [ "stardust-xr-flatland.service" ];
-        script = lib.getExe pkgs.wayland-colorbar;
+        requires = [ "stardust-xr-wayland-service.service" ];
+        after = [ "stardust-xr-wayland-service.service" ];
+        # Without a startup token the window would spawn inside the flat-screen camera.
+        script = "${lib.getExe pkgs.stardust-xr-gravity} 0 0 -0.5 ${lib.getExe pkgs.wayland-colorbar}";
         environment = {
           DISPLAY = "";
-          WAYLAND_DISPLAY = "wayland-0";
+          WAYLAND_DISPLAY = "wayland-stardust";
         };
       };
     };
 
+  extraPythonPackages = p: [ p.pillow ];
+
   testScript =
     { nodes, ... }:
+    let
+      uid = toString nodes.machine.users.users.alice.uid;
+    in
     ''
-      @polling_condition()
-      def wayland_client_running():
-        machine.wait_for_unit("test-wayland-app.service", "alice")
+      ${builtins.readFile ./screen.py}
 
-      with subtest("Ensure X11 starts"):
-        start_all()
-        machine.succeed("loginctl enable-linger alice")
-        machine.wait_for_x()
+      from datetime import timedelta
 
-      with subtest("Ensure system works"):
-        with wayland_client_running:
-          # TODO: 20 seconds should be long enough for anything, but this is theoretically flaky
-          machine.sleep(20)
-          machine.screenshot("screen")
+      start_all()
+      machine.succeed("loginctl enable-linger alice")
+      machine.wait_for_x()
+      machine.wait_until_succeeds("test -S /run/user/${uid}/wayland-stardust", timeout=timedelta(minutes=2))
+      machine.succeed("systemctl --user -M alice@.host start test-wayland-app.service")
+
+      with subtest("Flatland shows a Wayland client that never binds wl_seat"):
+          def colorbar_shown(_: bool) -> bool:
+              machine.screenshot("screen")
+              return colorbar_visible(Path(machine.out_dir) / "screen.png")
+
+          retry(colorbar_shown, timeout=timedelta(minutes=3))
     '';
 }
