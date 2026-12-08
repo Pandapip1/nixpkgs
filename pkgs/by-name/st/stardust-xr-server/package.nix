@@ -13,6 +13,7 @@
   pkg-config,
   vulkan-loader,
   wayland,
+  nixosTests,
   nix-update-script,
 }:
 
@@ -27,14 +28,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     hash = "sha256-tQOjYiUDXvZdDV+7DcdLLGMIDTVy975Bo9Zf5aPyYKc=";
   };
 
-  patches = [
-    # nixosTests/flatland hits a bug:
-    # it is permissible for a client to create an xdg_toplevel
-    # before binding wl_seat; weston-presentation-shm never
-    # binds a wl_seat since it doesn't need to accept input
-    # TODO(@Pandapip1): upstream
-    ./fix-seat-unwrap-panic.patch
-  ];
+  patches = [ ./software-drm-sync-node.patch ];
 
   cargoHash = "sha256-Y8OnHdyXGup1/AzPhdm97bt1gsgl2d7N2dIR2FN/+EA=";
 
@@ -67,7 +61,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
     }
   '';
 
-  passthru.updateScript = nix-update-script { };
+  passthru = {
+    tests = { inherit (nixosTests) stardust-xr-atmosphere stardust-xr-flatland stardust-xr-protostar; };
+    updateScript = nix-update-script { };
+  };
 
   meta = {
     description = "Wayland compositor and display server for 3D applications";
@@ -76,6 +73,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
     license = lib.licenses.gpl2Plus;
     mainProgram = "stardust-xr-server";
     teams = with lib.teams; [ stardust-xr ];
-    platforms = lib.platforms.unix;
+    platforms = lib.platforms.linux;
   };
 })
