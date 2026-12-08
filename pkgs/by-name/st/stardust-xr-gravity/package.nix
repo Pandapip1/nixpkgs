@@ -2,6 +2,7 @@
   lib,
   fetchFromGitHub,
   rustPlatform,
+  nixosTests,
   nix-update-script,
 }:
 
@@ -20,7 +21,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   cargoHash = "sha256-ykhRbPOftWVo2jN22cwMppSnxFus7ac1uKZBm5cFRpQ=";
 
-  passthru.updateScript = nix-update-script { };
+  passthru = {
+    tests = { inherit (nixosTests) stardust-xr-flatland stardust-xr-protostar; };
+    updateScript = nix-update-script { };
+  };
 
   meta = {
     description = "Utility to launch apps and stardust clients at an offset";
@@ -28,6 +32,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
     license = lib.licenses.mit;
     mainProgram = "gravity";
     teams = with lib.teams; [ stardust-xr ];
-    platforms = lib.platforms.unix;
+    platforms = lib.platforms.linux;
   };
 })
