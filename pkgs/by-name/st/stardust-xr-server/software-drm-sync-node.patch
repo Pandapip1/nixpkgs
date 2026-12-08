@@ -1,4 +1,8 @@
-Allow a CPU Vulkan adapter to use an explicit DRM node for DMA-BUF synchronization.
+Let the server pick a DRM render node for DMA-BUF synchronization when its Vulkan adapter has none.
+
+Software adapters such as lavapipe report no render node, so DMA-BUF sync could not work
+and software rendering failed. STARDUST_DRM_SYNC_NODE still overrides the node; otherwise
+use the adapter's node, then the first /dev/dri/renderD* device.
 
 --- a/src/core/vulkano_data.rs
 +++ b/src/core/vulkano_data.rs
@@ -11,22 +15,11 @@ Allow a CPU Vulkan adapter to use an explicit DRM node for DMA-BUF synchronizati
  
  use bevy::{
  	app::Plugin,
-@@ -14,7 +17,7 @@
- 		CommandBufferAllocator, StandardCommandBufferAllocator,
- 		StandardCommandBufferAllocatorCreateInfo,
- 	},
--	device::{DeviceCreateInfo, QueueCreateInfo},
-+	device::{DeviceCreateInfo, QueueCreateInfo, physical::PhysicalDeviceType},
- 	instance::InstanceCreateFlags,
- 	memory::allocator::{MemoryAllocator, StandardMemoryAllocator},
- };
-@@ -36,6 +39,16 @@
+@@ -35,16 +38,42 @@
+ }
  impl VulkanoContext {
  	pub fn get_drm_render_node_id(&self) -> Option<u64> {
- 		let props = self.phys_dev.properties();
-+		if props.device_type == PhysicalDeviceType::Cpu
-+			&& let Some(path) = std::env::var_os("STARDUST_DRM_SYNC_NODE")
-+		{
++		if let Some(path) = std::env::var_os("STARDUST_DRM_SYNC_NODE") {
 +			let device = std::fs::metadata(path).expect("cannot inspect STARDUST_DRM_SYNC_NODE");
 +			assert!(
 +				device.file_type().is_char_device(),
@@ -34,6 +27,36 @@ Allow a CPU Vulkan adapter to use an explicit DRM node for DMA-BUF synchronizati
 +			);
 +			return Some(device.rdev());
 +		}
+ 		let props = self.phys_dev.properties();
++		let (Some(major), Some(minor)) = (props.render_major, props.render_minor) else {
++			return system_drm_render_node_id();
++		};
  		// Create dev_t from the primary node major/minor numbers
- 		let major = props.render_major? as u64;
- 		let minor = props.render_minor? as u64;
+-		let major = props.render_major? as u64;
+-		let minor = props.render_minor? as u64;
++		let major = major as u64;
++		let minor = minor as u64;
+ 		// On Linux, dev_t is created with makedev(major, minor)
+ 		// which is ((major & 0xfffff000) << 32) | ((major & 0xfff) << 8) | (minor & 0xff)
+ 		Some(((major & 0xfffff000) << 32) | ((major & 0xfff) << 8) | (minor & 0xff))
+ 	}
+ }
+ 
++// Software adapters have no render node of their own, so use the system's first one.
++fn system_drm_render_node_id() -> Option<u64> {
++	let mut nodes = std::fs::read_dir("/dev/dri")
++		.ok()?
++		.filter_map(Result::ok)
++		.filter(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
++		.collect::<Vec<_>>();
++	nodes.sort_by_key(|entry| entry.file_name());
++	nodes
++		.into_iter()
++		.filter_map(|entry| entry.metadata().ok())
++		.find(|metadata| metadata.file_type().is_char_device())
++		.map(|metadata| metadata.rdev())
++}
++
+ pub struct VulkanoPlugin;
+ impl Plugin for VulkanoPlugin {
+ 	fn build(&self, app: &mut bevy::app::App) {
