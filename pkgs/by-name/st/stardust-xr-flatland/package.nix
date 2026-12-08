@@ -2,6 +2,7 @@
   lib,
   fetchFromGitHub,
   rustPlatform,
+  nixosTests,
   nix-update-script,
 }:
 
@@ -16,15 +17,19 @@ rustPlatform.buildRustPackage (finalAttrs: {
     hash = "sha256-vr0rAHyykVmKg6a7D2PGaQAu8FmgI2lgpmaFEwpvpxg=";
   };
 
-  patches = [ ./fix-reify-test-signature.patch ];
-
-  env.STARDUST_RES_PREFIXES = "${finalAttrs.src}/res";
+  env.STARDUST_RES_PREFIXES = "${finalAttrs.src}/data";
 
   cargoHash = "sha256-iNvDxgRjvyql76064MQtTDxXiG6rlqBpCVkQB2nqUQU=";
 
   __structuredAttrs = true;
 
-  passthru.updateScript = nix-update-script { };
+  # This integration test connects to a running Stardust XR server.
+  checkFlags = [ "--skip=resize_handles::test_resize_handles" ];
+
+  passthru = {
+    tests = { inherit (nixosTests) stardust-xr-flatland stardust-xr-protostar; };
+    updateScript = nix-update-script { };
+  };
 
   meta = {
     description = "Flat window for Stardust XR";
@@ -32,6 +37,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
     license = lib.licenses.mit;
     mainProgram = "flatland";
     teams = with lib.teams; [ stardust-xr ];
-    platforms = lib.platforms.unix;
+    platforms = lib.platforms.linux;
   };
 })
