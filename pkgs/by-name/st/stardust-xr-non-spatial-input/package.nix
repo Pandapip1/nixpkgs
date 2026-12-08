@@ -57,6 +57,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
     homepage = "https://stardustxr.org";
     license = lib.licenses.mit;
     teams = with lib.teams; [ stardust-xr ];
-    platforms = lib.platforms.unix;
+    platforms = lib.platforms.linux;
   };
 })
