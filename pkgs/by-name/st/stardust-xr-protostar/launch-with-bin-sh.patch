@@ -1,0 +1,16 @@
+protostar-launcher: spawn /bin/sh instead of looking up sh in PATH.
+
+double_fork_launch runs Command::new("sh"), which fails with ENOENT when PATH has
+no sh (NixOS systemd user services), and the expect on the spawn then panics.
+
+--- a/protostar-launcher/src/lib.rs
++++ b/protostar-launcher/src/lib.rs
+@@ -37,7 +37,7 @@
+ ) {
+ 	unsafe {
+ 		if let ForkResult::Child = nix::unistd::fork().expect("fork died???? how?????") {
+-			let _ = Command::new("sh")
++			let _ = Command::new("/bin/sh")
+ 				.arg("-c")
+ 				.arg(exec.to_string())
+ 				.stdin(Stdio::null())

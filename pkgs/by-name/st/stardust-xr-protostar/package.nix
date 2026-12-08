@@ -2,6 +2,7 @@
   lib,
   fetchFromGitHub,
   rustPlatform,
+  nixosTests,
   nix-update-script,
 }:
 
@@ -15,6 +16,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
     rev = finalAttrs.version;
     hash = "sha256-0120gB7Rh4RVQx7GeaNn/v81+a8+WymUUvrIP/1oMM0=";
   };
+
+  patches = [ ./launch-with-bin-sh.patch ];
 
   env.STARDUST_RES_PREFIXES = "${finalAttrs.src}/res";
 
@@ -41,13 +44,16 @@ rustPlatform.buildRustPackage (finalAttrs: {
     "--skip=xdg::test_render_svg_to_png"
   ];
 
-  passthru.updateScript = nix-update-script { };
+  passthru = {
+    tests = { inherit (nixosTests) stardust-xr-protostar; };
+    updateScript = nix-update-script { };
+  };
 
   meta = {
     description = "Prototype application launchers for Stardust XR";
     homepage = "https://stardustxr.org";
     license = lib.licenses.mit;
     teams = with lib.teams; [ stardust-xr ];
-    platforms = lib.platforms.unix;
+    platforms = lib.platforms.linux;
   };
 })
