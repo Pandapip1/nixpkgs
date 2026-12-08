@@ -1,6 +1,5 @@
 { lib, pkgs, ... }:
 let
-  lavapipeIcd = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
   flatlandShell = pkgs.writeShellScript "flatland-panel-shell" ''
     exec ${lib.getExe pkgs.stardust-xr-flatland} --derez-with-item
   '';
@@ -19,10 +18,6 @@ in
   services.udev.extraRules = ''
     SUBSYSTEM=="misc", KERNEL=="udmabuf", GROUP="render", MODE="0660"
   '';
-  systemd.user.services.stardust-xr-server.environment = {
-    VK_DRIVER_FILES = lavapipeIcd;
-    STARDUST_DRM_SYNC_NODE = "/dev/dri/renderD128";
-  };
 
   # Flatland is launched as the panel shell of every Wayland window.
   systemd.user.services.stardust-xr-wayland-service = {
@@ -32,8 +27,6 @@ in
     serviceConfig.ExecStart = "${lib.getExe pkgs.stardust-xr-wayland-service} --default-panel-shell-path ${flatlandShell} wayland-stardust";
     environment = {
       RUST_BACKTRACE = "full";
-      VK_DRIVER_FILES = lavapipeIcd;
-      STARDUST_DRM_SYNC_NODE = "/dev/dri/renderD128";
     };
   };
 }
