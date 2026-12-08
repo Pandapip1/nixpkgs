@@ -30,6 +30,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   postPatch = ''
     patch -p1 -d "$cargoDepsCopy"/source-git-*/vulkano-[0-9]* < ${./vulkano-drm-modifier-chain.patch}
     patch -p1 -d "$cargoDepsCopy"/source-git-*/protostar-launcher-* < ${./protostar-launcher-bin-sh.patch}
+    patch -p1 -d "$cargoDepsCopy"/source-git-*/stardust-xr-cme-* < ${./cme-software-adapter.patch}
   '';
 
   buildInputs = [ libxcb ];

@@ -1,17 +1,11 @@
-Select the software Vulkan adapter independently from the DRM synchronization node.
+Use the CPU Vulkan adapter when no Vulkan device owns the server's DRM render node.
+
+When the server renders in software its render node belongs to no Vulkan device, so
+get_physical_device finds nothing and the service panicked. Fall back to the CPU adapter.
 
 --- a/src/vulkan_ctx.rs
 +++ b/src/vulkan_ctx.rs
-@@ -1,4 +1,7 @@
--use std::sync::{Arc, OnceLock};
-+use std::{
-+	os::unix::fs::MetadataExt,
-+	sync::{Arc, OnceLock},
-+};
- 
- use stardust_xr_cme::{dmatex::Dmatex, render_device::RenderDevice};
- use stardust_xr_fusion::client::{Client, ClientHandler};
-@@ -7,7 +10,8 @@
+@@ -7,7 +7,8 @@
  	VulkanLibrary,
  	command_buffer::allocator::StandardCommandBufferAllocator,
  	device::{
@@ -21,26 +15,21 @@ Select the software Vulkan adapter independently from the DRM synchronization no
  	},
  	instance::{
  		Instance, InstanceExtensions,
-@@ -50,7 +54,21 @@
+@@ -50,7 +51,16 @@
  			},
  		)
  		.unwrap();
 -		let phys_dev = render_dev.get_physical_device(&instance).unwrap();
-+		let phys_dev = if let Some(path) = std::env::var_os("STARDUST_DRM_SYNC_NODE") {
-+			let device = std::fs::metadata(path).expect("cannot inspect STARDUST_DRM_SYNC_NODE");
-+			assert_eq!(
-+				device.rdev(),
-+				render_dev.drm_node_id(),
-+				"STARDUST_DRM_SYNC_NODE must match the server's DRM render node"
-+			);
-+			instance
-+				.enumerate_physical_devices()
-+				.unwrap()
-+				.find(|device| device.properties().device_type == PhysicalDeviceType::Cpu)
-+				.expect("STARDUST_DRM_SYNC_NODE requires a CPU Vulkan adapter")
-+		} else {
-+			render_dev.get_physical_device(&instance).unwrap()
-+		};
++		let phys_dev = render_dev
++			.get_physical_device(&instance)
++			.ok()
++			.or_else(|| {
++				instance
++					.enumerate_physical_devices()
++					.unwrap()
++					.find(|device| device.properties().device_type == PhysicalDeviceType::Cpu)
++			})
++			.unwrap();
  
  		let queue_family_index = phys_dev
  			.queue_family_properties()

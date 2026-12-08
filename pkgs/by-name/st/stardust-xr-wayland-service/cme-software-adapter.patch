@@ -1,0 +1,36 @@
+stardust-xr-cme: do not panic on Vulkan devices without a DRM render node.
+
+get_phys_dev_node_id unwraps render_major and render_minor, so looking up the physical
+device for a render node panics on devices that have none, such as software adapters.
+Return None for them so they never match.
+
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -7,12 +7,12 @@
+ pub mod format;
+ pub mod render_device;
+ 
+-pub fn get_phys_dev_node_id(phys_dev: &Arc<PhysicalDevice>) -> u64 {
++pub fn get_phys_dev_node_id(phys_dev: &Arc<PhysicalDevice>) -> Option<u64> {
+     let props = phys_dev.properties();
+     // Create dev_t from the primary node major/minor numbers
+-    let major = props.render_major.unwrap() as u64;
+-    let minor = props.render_minor.unwrap() as u64;
++    let major = props.render_major? as u64;
++    let minor = props.render_minor? as u64;
+     // On Linux, dev_t is created with makedev(major, minor)
+     // which is ((major & 0xfffff000) << 32) | ((major & 0xfff) << 8) | (minor & 0xff)
+-    ((major & 0xfffff000) << 32) | ((major & 0xfff) << 8) | (minor & 0xff)
++    Some(((major & 0xfffff000) << 32) | ((major & 0xfff) << 8) | (minor & 0xff))
+ }
+--- a/src/render_device.rs
++++ b/src/render_device.rs
+@@ -40,7 +40,7 @@
+         instance
+             .enumerate_physical_devices()
+             .map_err(RenderDevicePhysDevError::FailedToEnumeratePhysDevs)?
+-            .find(|p| get_phys_dev_node_id(p) == self.render_node_id)
++            .find(|p| get_phys_dev_node_id(p) == Some(self.render_node_id))
+             .ok_or(RenderDevicePhysDevError::FailedToFindPhysDev)
+     }
+     pub fn drm_node_id(&self) -> u64 {
