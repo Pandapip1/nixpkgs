@@ -7,7 +7,6 @@ in
 {
   imports = [ ./common.nix ];
 
-  # Lavapipe renders inside the guest. VirtIO supplies a DRM node for syncobjs.
   virtualisation.memorySize = 4096;
   virtualisation.qemu.options = [
     "-vga none"
@@ -19,7 +18,6 @@ in
     SUBSYSTEM=="misc", KERNEL=="udmabuf", GROUP="render", MODE="0660"
   '';
 
-  # Flatland is launched as the panel shell of every Wayland window.
   systemd.user.services.stardust-xr-wayland-service = {
     wantedBy = [ "xdg-desktop-autostart.target" ];
     requires = [ "stardust-xr-server.service" ];

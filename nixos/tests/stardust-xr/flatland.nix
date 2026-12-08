@@ -10,7 +10,6 @@
       systemd.user.services.test-wayland-app = {
         requires = [ "stardust-xr-wayland-service.service" ];
         after = [ "stardust-xr-wayland-service.service" ];
-        # Without a startup token the window would spawn inside the flat-screen camera.
         script = "${lib.getExe pkgs.stardust-xr-gravity} 0 0 -0.5 ${lib.getExe pkgs.wayland-colorbar}";
         environment = {
           DISPLAY = "";

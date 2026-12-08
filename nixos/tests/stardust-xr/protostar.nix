@@ -19,7 +19,6 @@
       systemd.user.services.stardust-xr-single = {
         requires = [ "stardust-xr-wayland-service.service" ];
         after = [ "stardust-xr-wayland-service.service" ];
-        # Place the launcher in front of the flat-screen camera, which starts at the origin.
         script = "${lib.getExe' pkgs.stardust-xr-gravity "gravity"} 0 0 -0.3 ${lib.getExe' pkgs.stardust-xr-protostar "single"} ${colorbarDesktopItem}/share/applications/wayland-colorbar.desktop";
         environment = {
           DISPLAY = "";
@@ -52,7 +51,6 @@
               return center_occupied(Path(machine.out_dir) / "launcher.png")
 
           retry(launcher_shown, timeout=timedelta(minutes=3))
-          # Right mouse grabs. Lavapipe renders slowly, so move in small steps.
           steps = " ".join(f"mousemove 512 {y} sleep 0.5" for y in range(366, 165, -20))
           machine.succeed(
               "su - alice -c 'DISPLAY=:0 xdotool mousemove 512 386 sleep 2 mousedown 3 sleep 2 "
