@@ -169,3 +169,48 @@ def assert_validation_clean(machine, uid: str) -> None:
         print(journal)
         raise Exception(f"{len(messages)} Vulkan validation messages from {WAYLAND_SERVICE}, first: {messages[0]}")
     print(f"no Vulkan validation messages from {WAYLAND_SERVICE}")
+
+
+CHECKER_SPREAD = 16
+CHECKER_DARK = range(50, 141)
+CHECKER_LIGHT = range(160, 256)
+CHECKER_MIN_SHARE = 0.1
+
+
+def neutral_level(red: int, green: int, blue: int) -> int | None:
+    return max(red, green, blue) if max(red, green, blue) - min(red, green, blue) <= CHECKER_SPREAD else None
+
+
+def checker_visible(path: Path) -> bool:
+    image = Image.open(path).convert("RGB")
+    width, height = image.size
+    data = image.crop((width // 2 - 40, height // 2 - 40, width // 2 + 40, height // 2 + 40)).tobytes()
+    levels = [neutral_level(*data[index : index + 3]) for index in range(0, len(data), 3)]
+    dark = sum(1 for level in levels if level in CHECKER_DARK) / len(levels)
+    light = sum(1 for level in levels if level in CHECKER_LIGHT) / len(levels)
+    print(f"checker in {path.name}: dark grey {dark:.2%}, light grey {light:.2%}")
+    return dark >= CHECKER_MIN_SHARE and light >= CHECKER_MIN_SHARE
+
+
+WEV_KEY = re.compile(r"wl_keyboard\] key: .*; state: (?P<state>\d) \((?:pressed|released)\)\s*\n\s*sym: (?P<sym>\S+)")
+
+
+def key_events(journal: str) -> int:
+    return len(WEV_KEY.findall(journal))
+
+
+def lists_device(listing: str, name: str) -> bool:
+    return any(name in line for line in listing.splitlines())
+
+
+def has_seat_tags(properties: str) -> bool:
+    return "ID_INPUT_KEYBOARD=1" in properties and ":seat:" in properties
+
+
+def typed_keys(journal: str) -> tuple[str, ...]:
+    return tuple(match["sym"] for match in WEV_KEY.finditer(journal) if match["state"] == "1")
+
+
+def keys_arrived(journal: str, keys: tuple[str, ...]) -> bool:
+    typed = typed_keys(journal)
+    return typed[-len(keys) :] == keys and set(typed) <= set(keys)
