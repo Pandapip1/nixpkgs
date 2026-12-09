@@ -14,6 +14,7 @@
   libxrandr,
   libxi,
   versionCheckHook,
+  nixosTests,
   nix-update-script,
 }:
 
@@ -50,7 +51,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
     versionCheckHook
   ];
 
-  passthru.updateScript = nix-update-script { };
+  passthru = {
+    tests = { inherit (nixosTests) stardust-xr-non-spatial-input; };
+    updateScript = nix-update-script { };
+  };
 
   meta = {
     description = "Utilities that allow using non-spatial (e.g. keyboard and mouse) inputs in Stardust";
