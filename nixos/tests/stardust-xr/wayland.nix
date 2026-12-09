@@ -25,6 +25,8 @@ in
     serviceConfig.ExecStart = "${lib.getExe pkgs.stardust-xr-wayland-service} --default-panel-shell-path ${flatlandShell} wayland-stardust";
     environment = {
       RUST_BACKTRACE = "full";
+      VK_LAYER_PATH = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";
+      VK_INSTANCE_LAYERS = "VK_LAYER_KHRONOS_validation";
     };
   };
 }

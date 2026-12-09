@@ -1,4 +1,5 @@
 import colorsys
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
@@ -140,3 +141,31 @@ def center_occupied(path: Path) -> bool:
     share = lit / (len(data) // 3)
     print(f"centre coverage in {path.name}: {share:.2%}")
     return share >= 0.5
+
+
+VALIDATION_LAYER = "libVkLayer_khronos_validation.so"
+WAYLAND_SERVICE = "stardust-xr-wayland-service.service"
+VALIDATION_MESSAGE = re.compile(r"Validation (?:Performance Warning|Warning|Error|Information)|VUID-|UNASSIGNED-")
+
+
+def layer_mappings(maps: str) -> tuple[str, ...]:
+    return tuple(line for line in maps.splitlines() if VALIDATION_LAYER in line)
+
+
+def validation_messages(journal: str) -> tuple[str, ...]:
+    return tuple(line for line in journal.splitlines() if VALIDATION_MESSAGE.search(line))
+
+
+def assert_validation_clean(machine, uid: str) -> None:
+    pid = machine.succeed(f"systemctl --user -M alice@.host show -p MainPID --value {WAYLAND_SERVICE}").strip()
+    mappings = layer_mappings(machine.succeed(f"cat /proc/{pid}/maps"))
+    if not mappings:
+        raise Exception(f"{VALIDATION_LAYER} is not loaded in {WAYLAND_SERVICE} (pid {pid})")
+    print(f"validation layer loaded in {WAYLAND_SERVICE} (pid {pid}): {mappings[0].split(maxsplit=5)[-1]}")
+    machine.sleep(10)
+    journal = machine.succeed(f"journalctl --no-pager _UID={uid} _SYSTEMD_USER_UNIT={WAYLAND_SERVICE}")
+    messages = validation_messages(journal)
+    if messages:
+        print(journal)
+        raise Exception(f"{len(messages)} Vulkan validation messages from {WAYLAND_SERVICE}, first: {messages[0]}")
+    print(f"no Vulkan validation messages from {WAYLAND_SERVICE}")

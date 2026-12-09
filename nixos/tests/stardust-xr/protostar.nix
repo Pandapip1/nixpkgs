@@ -62,5 +62,8 @@
               return colorbar_visible(Path(machine.out_dir) / "screen.png")
 
           retry(colorbar_shown, timeout=timedelta(minutes=3))
+
+      with subtest("The Wayland service runs the Vulkan validation layer without any validation message"):
+          assert_validation_clean(machine, "${uid}")
     '';
 }
