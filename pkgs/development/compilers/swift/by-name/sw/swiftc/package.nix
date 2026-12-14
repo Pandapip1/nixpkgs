@@ -605,6 +605,8 @@ stdenv.mkDerivation (finalAttrs: {
 
   passthru.supportsMacros = bootstrapStage >= 1;
 
+  requiredSystemFeatures = [ "big-parallel" ];
+
   __structuredAttrs = true;
 
   meta = {
