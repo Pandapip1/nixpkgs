@@ -13,6 +13,7 @@
   pkg-config,
   vulkan-loader,
   wayland,
+  xkeyboard-config,
   nixosTests,
   nix-update-script,
 }:
@@ -28,9 +29,26 @@ rustPlatform.buildRustPackage (finalAttrs: {
     hash = "sha256-tQOjYiUDXvZdDV+7DcdLLGMIDTVy975Bo9Zf5aPyYKc=";
   };
 
-  patches = [ ./software-drm-sync-node.patch ];
+  patches = [
+    ./software-drm-sync-node.patch
+    ./skip-empty-text.patch
+    ./add-camera-plugins-once.patch
+    ./dbus-name-after-objects.patch
+    ./oit-lines-no-colour-writes.patch
+  ];
 
   cargoHash = "sha256-Y8OnHdyXGup1/AzPhdm97bt1gsgl2d7N2dIR2FN/+EA=";
+
+  postPatch = ''
+    patch -p1 -d "$cargoDepsCopy"/source-registry-*/xkbcommon-rs-[0-9]* < ${./xkbcommon-rs-default-config-root.patch}
+    patch -p1 -d "$cargoDepsCopy"/source-git-*/bevy-dmabuf-[0-9]* < ${./bevy-dmabuf-instance-version.patch}
+    patch -p1 -d "$cargoDepsCopy"/source-git-*/bevy-dmabuf-[0-9]* < ${./bevy-dmabuf-foreign-acquire.patch}
+    patch -p1 -d "$cargoDepsCopy"/source-registry-*/bevy_gizmos-[0-9]* < ${./bevy-gizmos-2d-at-use-time.patch}
+    patch -p1 -d "$cargoDepsCopy"/source-git-*/wgpu-hal-[0-9]* < ${./wgpu-hal-uninitialized-layout.patch}
+    patch -p1 -d "$cargoDepsCopy"/source-git-*/naga-[0-9]* < ${./naga-relaxed-atomics.patch}
+  '';
+
+  env.DFLT_XKB_CONFIG_ROOT = "${xkeyboard-config}/share/X11/xkb";
 
   __structuredAttrs = true;
   nativeBuildInputs = [
@@ -62,7 +80,14 @@ rustPlatform.buildRustPackage (finalAttrs: {
   '';
 
   passthru = {
-    tests = { inherit (nixosTests) stardust-xr-atmosphere stardust-xr-flatland stardust-xr-protostar; };
+    tests = {
+      inherit (nixosTests)
+        stardust-xr-atmosphere
+        stardust-xr-flatland
+        stardust-xr-non-spatial-input
+        stardust-xr-protostar
+        ;
+    };
     updateScript = nix-update-script { };
   };
 

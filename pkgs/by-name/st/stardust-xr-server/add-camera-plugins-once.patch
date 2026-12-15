@@ -1,0 +1,25 @@
+fix(main): add the flat-screen and spectator camera plugins once
+
+- a second block added FlatscreenCamPlugin or SpectatorCameraPlugin again after the first
+- bevy warned "You are replacing plugin FlatscreenCamPlugin that was not disabled"
+
+Fork commit: https://github.com/Pandapip1/stardust-xr-server/commit/f1fde55d655fc2fbb4b36f80307d16c857d65c60
+
+diff --git a/src/main.rs b/src/main.rs
+index 0c19064..02c7fa8 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -380,13 +380,6 @@ fn bevy_loop(
+ 		} else {
+ 			plugins
+ 		};
+-		plugins = if args.spectator {
+-			plugins.add(SpectatorCameraPlugin)
+-		} else if args.force_flatscreen {
+-			plugins.add(FlatscreenCamPlugin)
+-		} else {
+-			plugins
+-		};
+ 	}
+ 	app.insert_resource(PipelinedRenderThreadOnCreateCallback(
+ 		enter_runtime_context.clone(),

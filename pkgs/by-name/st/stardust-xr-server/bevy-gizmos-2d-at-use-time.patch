@@ -1,0 +1,103 @@
+bevy_gizmos: detect 2D gizmo support when the pipeline is used
+
+- GizmoPlugin only added 2D line gizmos when SpritePlugin had been added before it, and warned otherwise
+- apps that add SpritePlugin later lost 2D gizmos and got a misleading warning
+- always add LineGizmo2dPlugin; create its pipelines once Mesh2dPipeline exists and queue 2D gizmos only then
+- register the 2D draw functions in finish, after every plugin is built
+
+Fork commit: https://github.com/Pandapip1/bevy/commit/bfbcd2c1a3d5143de1ac3e440e5f65351f9d7d56
+
+diff --git a/src/lib.rs b/src/lib.rs
+index 373e248fb..e510bcf10 100755
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -148,7 +148,7 @@ const LINE_JOINT_SHADER_HANDLE: Handle<Shader> =
+ 
+ /// A [`Plugin`] that provides an immediate mode drawing api for visual debugging.
+ ///
+-/// Requires to be loaded after [`PbrPlugin`](bevy_pbr::PbrPlugin) or [`SpritePlugin`](bevy_sprite::SpritePlugin).
++/// Requires to be loaded after [`PbrPlugin`](bevy_pbr::PbrPlugin) for 3D gizmos.
+ #[derive(Default)]
+ pub struct GizmoPlugin;
+ 
+@@ -191,11 +191,7 @@ impl Plugin for GizmoPlugin {
+             render_app.add_systems(ExtractSchedule, (extract_gizmo_data, extract_linegizmos));
+ 
+             #[cfg(feature = "bevy_sprite")]
+-            if app.is_plugin_added::<bevy_sprite::SpritePlugin>() {
+-                app.add_plugins(pipeline_2d::LineGizmo2dPlugin);
+-            } else {
+-                tracing::warn!("bevy_sprite feature is enabled but bevy_sprite::SpritePlugin was not detected. Are you sure you loaded GizmoPlugin after SpritePlugin?");
+-            }
++            app.add_plugins(pipeline_2d::LineGizmo2dPlugin);
+             #[cfg(feature = "bevy_pbr")]
+             if app.is_plugin_added::<bevy_pbr::PbrPlugin>() {
+                 app.add_plugins(pipeline_3d::LineGizmo3dPlugin);
+diff --git a/src/pipeline_2d.rs b/src/pipeline_2d.rs
+index 3a4305549..dc5632700 100644
+--- a/src/pipeline_2d.rs
++++ b/src/pipeline_2d.rs
+@@ -10,7 +10,10 @@ use bevy_core_pipeline::core_2d::{Transparent2d, CORE_2D_DEPTH_FORMAT};
+ use bevy_ecs::{
+     prelude::Entity,
+     resource::Resource,
+-    schedule::IntoScheduleConfigs,
++    schedule::{
++        common_conditions::{not, resource_exists},
++        IntoScheduleConfigs,
++    },
+     system::{Query, Res, ResMut},
+     world::{FromWorld, World},
+ };
+@@ -39,9 +42,6 @@ impl Plugin for LineGizmo2dPlugin {
+         };
+ 
+         render_app
+-            .add_render_command::<Transparent2d, DrawLineGizmo2d>()
+-            .add_render_command::<Transparent2d, DrawLineGizmo2dStrip>()
+-            .add_render_command::<Transparent2d, DrawLineJointGizmo2d>()
+             .init_resource::<SpecializedRenderPipelines<LineGizmoPipeline>>()
+             .init_resource::<SpecializedRenderPipelines<LineJointGizmoPipeline>>()
+             .configure_sets(
+@@ -55,7 +55,14 @@ impl Plugin for LineGizmo2dPlugin {
+             )
+             .add_systems(
+                 Render,
+-                (queue_line_gizmos_2d, queue_line_joint_gizmos_2d)
++                (
++                    init_line_gizmo_pipelines
++                        .run_if(resource_exists::<Mesh2dPipeline>)
++                        .run_if(not(resource_exists::<LineGizmoPipeline>)),
++                    (queue_line_gizmos_2d, queue_line_joint_gizmos_2d)
++                        .run_if(resource_exists::<LineGizmoPipeline>),
++                )
++                    .chain()
+                     .in_set(GizmoRenderSystem::QueueLineGizmos2d)
+                     .after(prepare_assets::<GpuLineGizmo>),
+             );
+@@ -66,11 +73,23 @@ impl Plugin for LineGizmo2dPlugin {
+             return;
+         };
+ 
+-        render_app.init_resource::<LineGizmoPipeline>();
+-        render_app.init_resource::<LineJointGizmoPipeline>();
++        if render_app
++            .world()
++            .contains_resource::<DrawFunctions<Transparent2d>>()
++        {
++            render_app
++                .add_render_command::<Transparent2d, DrawLineGizmo2d>()
++                .add_render_command::<Transparent2d, DrawLineGizmo2dStrip>()
++                .add_render_command::<Transparent2d, DrawLineJointGizmo2d>();
++        }
+     }
+ }
+ 
++fn init_line_gizmo_pipelines(world: &mut World) {
++    world.init_resource::<LineGizmoPipeline>();
++    world.init_resource::<LineJointGizmoPipeline>();
++}
++
+ #[derive(Clone, Resource)]
+ struct LineGizmoPipeline {
+     mesh_pipeline: Mesh2dPipeline,

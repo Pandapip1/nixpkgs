@@ -1,0 +1,21 @@
+vulkan: map uninitialized textures to the undefined layout again
+
+- 7830e47 mapped TextureUses::UNINITIALIZED to GENERAL so imported dmabuf images skipped a transition
+- that told Vulkan the image was in GENERAL before anything had put it there (VUID-vkCmdDraw-None-09600)
+- importers now acquire the image into GENERAL themselves; restore upstream wgpu's UNDEFINED
+
+Fork commit: https://github.com/Pandapip1/wgpu/commit/0f13f636b7063d121e24499f2fae8bb666f62f82
+
+diff --git a/src/vulkan/conv.rs b/src/vulkan/conv.rs
+index e460b6b02..e72d28d72 100644
+--- a/src/vulkan/conv.rs
++++ b/src/vulkan/conv.rs
+@@ -225,7 +225,7 @@ pub fn derive_image_layout(
+     // Note: depth textures are always sampled with RODS layout
+     let is_color = !format.is_depth_stencil_format();
+     match usage {
+-        crate::TextureUses::UNINITIALIZED => vk::ImageLayout::GENERAL,
++        crate::TextureUses::UNINITIALIZED => vk::ImageLayout::UNDEFINED,
+         crate::TextureUses::COPY_SRC => vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+         crate::TextureUses::COPY_DST => vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+         crate::TextureUses::RESOURCE if is_color => vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,

@@ -1,0 +1,174 @@
+import: acquire newly imported images from the foreign queue family
+
+- imported images start in UNDEFINED, but every acquire barrier claimed GENERAL as the old layout
+- the first acquire of an image now transitions UNDEFINED to GENERAL from VK_QUEUE_FAMILY_FOREIGN_EXT
+- images that were never acquired are not released
+- require VK_EXT_queue_family_foreign
+
+Fork commit: https://github.com/Pandapip1/bevy-dmabuf/commit/1c174937671983674f0bf19d35f7bbacfafb9bf9
+
+diff --git a/src/import.rs b/src/import.rs
+index f9d799a..d4fb289 100644
+--- a/src/import.rs
++++ b/src/import.rs
+@@ -98,8 +98,14 @@ pub struct ImportedDmatexs(Arc<Mutex<HashMap<Handle<Image>, DmaImage>>>);
+ #[derive(Debug)]
+ enum DmaImage {
+     UnImported(Dmatex, DropCallback, DmatexUsage),
+-    Imported(ImportedTexture),
+-    Applied(ImportedTexture),
++    Imported(ImportedTexture, Ownership),
++    Applied(ImportedTexture, Ownership),
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Ownership {
++    Foreign,
++    Acquired,
+ }
+ 
+ #[derive(Clone, Copy, Debug)]
+@@ -153,10 +159,10 @@ impl ImportedDmatexs {
+ 
+         let _span = debug_span!("inserting image handle").entered();
+         #[expect(clippy::unwrap_used)]
+-        self.0
+-            .lock()
+-            .unwrap()
+-            .insert(handle.clone_weak(), DmaImage::Imported(tex));
++        self.0.lock().unwrap().insert(
++            handle.clone_weak(),
++            DmaImage::Imported(tex, Ownership::Foreign),
++        );
+         handle
+     }
+ }
+@@ -216,7 +222,7 @@ fn memory_barrier(
+                 vk_dev.destroy_command_pool(command_pool, None);
+                 return;
+             };
+-            let Ok(texes) = dmatexs
++            let Ok(mut texes) = dmatexs
+                 .0
+                 .lock()
+                 .inspect_err(|e| error!("Unable to lock dmatexs: {e}"))
+@@ -241,15 +247,22 @@ fn memory_barrier(
+             }
+ 
+             let vk_submit_span = debug_span!("VK dmatex image acquire").entered();
+-            for image in texes
+-                .iter()
+-                .filter_map(|v| match v.1 {
++            for (image, ownership) in texes
++                .values()
++                .filter_map(|v| match v {
+                     DmaImage::UnImported(_, _, _) => None,
+-                    DmaImage::Imported(tex) | DmaImage::Applied(tex) => Some(tex),
++                    DmaImage::Imported(tex, ownership) | DmaImage::Applied(tex, ownership) => {
++                        Some((tex, *ownership))
++                    }
++                })
++                .filter(|(_, ownership)| {
++                    matches!(queue_transfer_direction, ImageQueueTransfer::Acquire)
++                        || *ownership == Ownership::Acquired
+                 })
+-                .filter_map(|i| {
++                .filter_map(|(i, ownership)| {
+                     i.texture
+                         .as_hal::<Vulkan, _, _>(|i| i.map(|i| i.raw_handle()))
++                        .map(|image| (image, ownership))
+                 })
+             {
+                 vk_dev.cmd_pipeline_barrier(
+@@ -262,12 +275,19 @@ fn memory_barrier(
+                     &[vk::ImageMemoryBarrier {
+                         src_access_mask: vk::AccessFlags::NONE,
+                         dst_access_mask: vk::AccessFlags::NONE,
+-                        old_layout: vk::ImageLayout::GENERAL,
++                        old_layout: match ownership {
++                            Ownership::Foreign => vk::ImageLayout::UNDEFINED,
++                            Ownership::Acquired => vk::ImageLayout::GENERAL,
++                        },
+                         new_layout: vk::ImageLayout::GENERAL,
+-                        // TODO: might want to use vk::QUEUE_FAMILY_FOREIGN_EXT instead
+-                        src_queue_family_index: match queue_transfer_direction {
+-                            ImageQueueTransfer::Acquire => vk::QUEUE_FAMILY_EXTERNAL,
+-                            ImageQueueTransfer::Release => dev.queue_family_index(),
++                        src_queue_family_index: match (&queue_transfer_direction, ownership) {
++                            (ImageQueueTransfer::Acquire, Ownership::Foreign) => {
++                                vk::QUEUE_FAMILY_FOREIGN_EXT
++                            }
++                            (ImageQueueTransfer::Acquire, Ownership::Acquired) => {
++                                vk::QUEUE_FAMILY_EXTERNAL
++                            }
++                            (ImageQueueTransfer::Release, _) => dev.queue_family_index(),
+                         },
+                         dst_queue_family_index: match queue_transfer_direction {
+                             ImageQueueTransfer::Acquire => dev.queue_family_index(),
+@@ -350,6 +370,15 @@ fn memory_barrier(
+             };
+             vk_dev.destroy_semaphore(timeline_semaphore, None);
+             vk_dev.destroy_command_pool(command_pool, None);
++            if matches!(queue_transfer_direction, ImageQueueTransfer::Acquire) {
++                for image in texes.values_mut() {
++                    if let DmaImage::Imported(_, ownership) | DmaImage::Applied(_, ownership) =
++                        image
++                    {
++                        *ownership = Ownership::Acquired;
++                    }
++                }
++            }
+         })
+     };
+ }
+@@ -365,7 +394,7 @@ fn insert_dmatex_into_gpu_images(
+     for handle in handles {
+         // filter out outdated dmatexs
+         if gpu_images.get(&handle).is_none() {
+-            if matches!(imported.get(&handle), Some(DmaImage::Applied(_))) {
++            if matches!(imported.get(&handle), Some(DmaImage::Applied(_, _))) {
+                 imported.remove(&handle);
+             }
+             continue;
+@@ -376,7 +405,7 @@ fn insert_dmatex_into_gpu_images(
+             match import_texture(&device, dmabuf, on_drop, usage) {
+                 Ok(tex) => {
+                     debug!("imported dmatex");
+-                    imported.insert(handle.clone(), DmaImage::Imported(tex));
++                    imported.insert(handle.clone(), DmaImage::Imported(tex, Ownership::Foreign));
+                 }
+                 Err(err) => {
+                     error!("failed to import dmatex: {err}");
+@@ -389,7 +418,8 @@ fn insert_dmatex_into_gpu_images(
+             continue;
+         };
+ 
+-        if let Some(DmaImage::Imported(tex) | DmaImage::Applied(tex)) = imported.get(&handle) {
++        if let Some(DmaImage::Imported(tex, _) | DmaImage::Applied(tex, _)) = imported.get(&handle)
++        {
+             debug!("setting texture view!");
+             render_tex.texture_view = tex.texture_view.clone();
+             render_tex.size = tex.texture.size();
+@@ -398,8 +428,8 @@ fn insert_dmatex_into_gpu_images(
+         } else {
+             error!("unreachable");
+         }
+-        if let Some(DmaImage::Imported(tex)) = imported.remove(&handle) {
+-            imported.insert(handle, DmaImage::Applied(tex));
++        if let Some(DmaImage::Imported(tex, ownership)) = imported.remove(&handle) {
++            imported.insert(handle, DmaImage::Applied(tex, ownership));
+         }
+     }
+ }
+diff --git a/src/lib.rs b/src/lib.rs
+index bc91fec..614beaf 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -12,6 +12,7 @@ pub fn required_device_extensions() -> Vec<&'static CStr> {
+         ash::ext::external_memory_dma_buf::NAME,
+         ash::khr::external_memory_fd::NAME,
+         ash::khr::external_memory::NAME,
++        ash::ext::queue_family_foreign::NAME,
+         ash::khr::swapchain::NAME,
+     ]
+ }

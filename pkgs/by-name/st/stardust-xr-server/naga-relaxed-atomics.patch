@@ -1,0 +1,28 @@
+naga: use relaxed atomics without storage class semantics (backport of #8391)
+
+- relaxed atomic loads, stores and read-modify-writes set UniformMemory or WorkgroupMemory semantics
+- SPIR-V for Vulkan forbids storage class semantics on relaxed atomics (VUID-StandaloneSpirv-MemorySemantics-10871)
+- backport of gfx-rs/wgpu 7a2afeb (#8391) to wgpu 24, with regenerated SPIR-V snapshots
+
+Fork commit: https://github.com/Pandapip1/wgpu/commit/e5c96503050af68f8ad05ccdf92e3158dcd2489b
+
+diff --git a/src/back/spv/helpers.rs b/src/back/spv/helpers.rs
+index 63144abc0..d7f2bea30 100644
+--- a/src/back/spv/helpers.rs
++++ b/src/back/spv/helpers.rs
+@@ -73,11 +73,10 @@ impl crate::AddressSpace {
+         self,
+     ) -> (spirv::MemorySemantics, spirv::Scope) {
+         match self {
+-            Self::Storage { .. } => (spirv::MemorySemantics::UNIFORM_MEMORY, spirv::Scope::Device),
+-            Self::WorkGroup => (
+-                spirv::MemorySemantics::WORKGROUP_MEMORY,
+-                spirv::Scope::Workgroup,
+-            ),
++            Self::Storage { .. } => (spirv::MemorySemantics::empty(), spirv::Scope::Device),
++            Self::WorkGroup => (spirv::MemorySemantics::empty(), spirv::Scope::Workgroup),
++            Self::Uniform => (spirv::MemorySemantics::empty(), spirv::Scope::Device),
++            Self::Handle => (spirv::MemorySemantics::empty(), spirv::Scope::Device),
+             _ => (spirv::MemorySemantics::empty(), spirv::Scope::Invocation),
+         }
+     }

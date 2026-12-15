@@ -1,0 +1,64 @@
+wgpu_init: create a Vulkan 1.3 instance and tell wgpu its real version
+
+- the instance was created for 1.2 while wgpu was told the loader's version (1.4 on current loaders)
+- wgpu then used 1.3 features such as varying subgroup sizes that the instance never enabled
+- use min(loader version, 1.3) for the instance, its extensions and wgpu, as wgpu-hal does itself
+
+Fork commit: https://github.com/Pandapip1/bevy-dmabuf/commit/1e37629e59caf263793f35d0a98edf94050ab95b
+
+diff --git a/src/wgpu_init.rs b/src/wgpu_init.rs
+index 5187b5e..d266824 100644
+--- a/src/wgpu_init.rs
++++ b/src/wgpu_init.rs
+@@ -52,7 +52,7 @@ use wgpu::hal::api::Vulkan;
+ use crate::required_device_extensions;
+ 
+ #[cfg(not(target_os = "android"))]
+-const VK_TARGET_VERSION_ASH: u32 = ash::vk::make_api_version(0, 1, 2, 0);
++const VK_TARGET_VERSION_ASH: u32 = ash::vk::make_api_version(0, 1, 3, 0);
+ #[cfg(target_os = "android")]
+ const VK_TARGET_VERSION_ASH: u32 = ash::vk::make_api_version(0, 1, 1, 0);
+ 
+@@ -66,9 +66,16 @@ fn init_graphics(
+     wgpu::Instance,
+ )> {
+     let vk_entry = unsafe { ash::Entry::load() }?;
++    let instance_api_version = match unsafe { vk_entry.try_enumerate_instance_version() } {
++        Ok(Some(version)) => version.min(VK_TARGET_VERSION_ASH),
++        Ok(None) => ash::vk::API_VERSION_1_0,
++        Err(err) => {
++            bail!("try_enumerate_instance_version() failed: {err}")
++        }
++    };
+     let flags = wgpu::InstanceFlags::default().with_env();
+     let mut instance_extensions =
+-        <Vulkan as Api>::Instance::desired_extensions(&vk_entry, VK_TARGET_VERSION_ASH, flags)?;
++        <Vulkan as Api>::Instance::desired_extensions(&vk_entry, instance_api_version, flags)?;
+     instance_extensions.dedup();
+     let mut device_extensions = vec![
+         // #[cfg(target_os = "android")]
+@@ -94,7 +101,7 @@ fn init_graphics(
+             .application_version(1)
+             .engine_name(c"bevy")
+             .engine_version(15)
+-            .api_version(VK_TARGET_VERSION_ASH);
++            .api_version(instance_api_version);
+ 
+         vk_entry.create_instance(
+             &ash::vk::InstanceCreateInfo::default()
+@@ -110,15 +117,6 @@ fn init_graphics(
+     });
+ 
+     drop(api_layers);
+-    let version = { unsafe { vk_entry.try_enumerate_instance_version() } };
+-    let instance_api_version = match version {
+-        // Vulkan 1.1+
+-        Ok(Some(version)) => version,
+-        Ok(None) => ash::vk::API_VERSION_1_0,
+-        Err(err) => {
+-            bail!("try_enumerate_instance_version() failed: {err}")
+-        }
+-    };
+ 
+     // the android_sdk_version stuff is copied from wgpu
+     #[cfg(target_os = "android")]
