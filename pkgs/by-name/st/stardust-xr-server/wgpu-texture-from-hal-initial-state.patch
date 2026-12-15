@@ -1,0 +1,83 @@
+Add an explicit `initial_state` to `create_texture_from_hal`
+
+- backport of gfx-rs/wgpu#9496 (6208d8093) to wgpu 24, using hal::TextureUses
+- the tracker no longer hard-codes TextureUses::UNINITIALIZED for wrapped textures
+- UNINITIALIZED maps to VK_IMAGE_LAYOUT_UNDEFINED, which may discard imported contents
+- callers state the state the wrapped resource is already in
+- pass TextureUses::UNINITIALIZED to keep the previous behaviour
+
+Fork commit: https://github.com/Pandapip1/wgpu/commit/5a1f04010ee337a2a7515df36cb638e99baa22d1
+
+diff --git a/src/api/device.rs b/src/api/device.rs
+index f923ab4ee..5ca04dfae 100644
+--- a/src/api/device.rs
++++ b/src/api/device.rs
+@@ -241,23 +241,41 @@ impl Device {
+ 
+     /// Creates a [`Texture`] from a wgpu-hal Texture.
+     ///
++    /// # `initial_state`
++    ///
++    /// If the resource has already been initialized, `initial_state` should be
++    /// set to the [`hal::TextureUses`] state of the wrapped resource.  It will
++    /// be used as the source state (`oldLayout` / `StateBefore`) of the first
++    /// barrier emitted on the texture.
++    ///
++    /// If the resource has not been initialized (or if the existing contents
++    /// may be discarded), `initial_state` may be set to
++    /// `TextureUses::UNINITIALIZED`.
++    ///
+     /// # Safety
+     ///
+     /// - `hal_texture` must be created from this device internal handle
+     /// - `hal_texture` must be created respecting `desc`
+     /// - `hal_texture` must be initialized
++    /// - `initial_state`, if it is not `TextureUses::UNINITIALIZED`, must
++    ///   match the actual driver-side layout/state of the wrapped resource at
++    ///   the moment of wrap.
+     #[cfg(wgpu_core)]
+     #[must_use]
+     pub unsafe fn create_texture_from_hal<A: wgc::hal_api::HalApi>(
+         &self,
+         hal_texture: A::Texture,
+         desc: &TextureDescriptor<'_>,
++        initial_state: hal::TextureUses,
+     ) -> Texture {
+         let texture = unsafe {
+             let core_device = self.inner.as_core();
+-            core_device
+-                .context
+-                .create_texture_from_hal::<A>(hal_texture, core_device, desc)
++            core_device.context.create_texture_from_hal::<A>(
++                hal_texture,
++                core_device,
++                desc,
++                initial_state,
++            )
+         };
+         Texture {
+             inner: texture.into(),
+diff --git a/src/backend/wgpu_core.rs b/src/backend/wgpu_core.rs
+index d72865cce..7637cc610 100644
+--- a/src/backend/wgpu_core.rs
++++ b/src/backend/wgpu_core.rs
+@@ -132,11 +132,17 @@ impl ContextWgpuCore {
+         hal_texture: A::Texture,
+         device: &CoreDevice,
+         desc: &TextureDescriptor<'_>,
++        initial_state: hal::TextureUses,
+     ) -> CoreTexture {
+         let descriptor = desc.map_label_and_view_formats(|l| l.map(Borrowed), |v| v.to_vec());
+         let (id, error) = unsafe {
+-            self.0
+-                .create_texture_from_hal(Box::new(hal_texture), device.id, &descriptor, None)
++            self.0.create_texture_from_hal(
++                Box::new(hal_texture),
++                device.id,
++                &descriptor,
++                initial_state,
++                None,
++            )
+         };
+         if let Some(cause) = error {
+             self.handle_error(

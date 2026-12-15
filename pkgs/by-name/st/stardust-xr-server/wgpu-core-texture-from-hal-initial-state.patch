@@ -1,0 +1,59 @@
+Add an explicit `initial_state` to `create_texture_from_hal`
+
+- backport of gfx-rs/wgpu#9496 (6208d8093) to wgpu 24, using hal::TextureUses
+- the tracker no longer hard-codes TextureUses::UNINITIALIZED for wrapped textures
+- UNINITIALIZED maps to VK_IMAGE_LAYOUT_UNDEFINED, which may discard imported contents
+- callers state the state the wrapped resource is already in
+- pass TextureUses::UNINITIALIZED to keep the previous behaviour
+
+Fork commit: https://github.com/Pandapip1/wgpu/commit/5a1f04010ee337a2a7515df36cb638e99baa22d1
+
+diff --git a/src/device/global.rs b/src/device/global.rs
+index eff2e811b..012d6a709 100644
+--- a/src/device/global.rs
++++ b/src/device/global.rs
+@@ -340,11 +340,14 @@ impl Global {
+     /// - `hal_texture` must be created from `device_id` corresponding raw handle.
+     /// - `hal_texture` must be created respecting `desc`
+     /// - `hal_texture` must be initialized
++    /// - The `initial_state` must match the actual driver-side state of
++    ///   the wrapped resource at the moment of wrap.
+     pub unsafe fn create_texture_from_hal(
+         &self,
+         hal_texture: Box<dyn hal::DynTexture>,
+         device_id: DeviceId,
+         desc: &resource::TextureDescriptor,
++        initial_state: hal::TextureUses,
+         id_in: Option<id::TextureId>,
+     ) -> (id::TextureId, Option<resource::CreateTextureError>) {
+         profiling::scope!("Device::create_texture_from_hal");
+@@ -363,7 +366,7 @@ impl Global {
+                 trace.add(trace::Action::CreateTexture(fid.id(), desc.clone()));
+             }
+ 
+-            let texture = match device.create_texture_from_hal(hal_texture, desc) {
++            let texture = match device.create_texture_from_hal(hal_texture, desc, initial_state) {
+                 Ok(texture) => texture,
+                 Err(error) => break 'error error,
+             };
+diff --git a/src/device/resource.rs b/src/device/resource.rs
+index 681367735..cd33e8126 100644
+--- a/src/device/resource.rs
++++ b/src/device/resource.rs
+@@ -631,6 +631,7 @@ impl Device {
+         self: &Arc<Self>,
+         hal_texture: Box<dyn hal::DynTexture>,
+         desc: &resource::TextureDescriptor,
++        initial_state: hal::TextureUses,
+     ) -> Result<Arc<Texture>, resource::CreateTextureError> {
+         let format_features = self
+             .describe_format_features(desc.format)
+@@ -653,7 +654,7 @@ impl Device {
+         self.trackers
+             .lock()
+             .textures
+-            .insert_single(&texture, hal::TextureUses::UNINITIALIZED);
++            .insert_single(&texture, initial_state);
+ 
+         Ok(texture)
+     }

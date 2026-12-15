@@ -1,0 +1,31 @@
+graphics: pass the swapchain images' initial state to create_texture_from_hal
+
+- wgpu now takes the initial state of textures created from hal (backport of gfx-rs/wgpu#9496)
+- OpenXR swapchain images keep today's state, UNINITIALIZED
+
+Fork commit: https://github.com/Pandapip1/bevy_oxr/commit/61dfd8c0d76a41433757226051b369a8eeb5ff78
+
+diff --git a/src/openxr/graphics/d3d12.rs b/src/openxr/graphics/d3d12.rs
+index b633a66..b2d956d 100644
+--- a/src/openxr/graphics/d3d12.rs
++++ b/src/openxr/graphics/d3d12.rs
+@@ -62,6 +62,7 @@ unsafe impl GraphicsExt for openxr::D3D12 {
+                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
+                 view_formats: &[],
+             },
++            wgpu_hal::TextureUses::UNINITIALIZED,
+         );
+         Ok(texture)
+     }
+diff --git a/src/openxr/graphics/vulkan.rs b/src/openxr/graphics/vulkan.rs
+index 14aca40..00b1171 100644
+--- a/src/openxr/graphics/vulkan.rs
++++ b/src/openxr/graphics/vulkan.rs
+@@ -90,6 +90,7 @@ unsafe impl GraphicsExt for openxr::Vulkan {
+                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
+                     view_formats: &[],
+                 },
++                wgpu_hal::TextureUses::UNINITIALIZED,
+             )
+         };
+         Ok(texture)

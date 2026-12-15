@@ -1,14 +1,16 @@
-import: acquire newly imported images from the foreign queue family
+import: acquire imported images from the foreign queue family in GENERAL
 
-- imported images start in UNDEFINED, but every acquire barrier claimed GENERAL as the old layout
-- the first acquire of an image now transitions UNDEFINED to GENERAL from VK_QUEUE_FAMILY_FOREIGN_EXT
+- every barrier claimed EXTERNAL GENERAL -> GENERAL, so images went from UNDEFINED to sampled without a real transition
+- per frame, as wlroots does: acquire from VK_QUEUE_FAMILY_FOREIGN_EXT, GENERAL -> SHADER_READ_ONLY_OPTIMAL, and release back to GENERAL
+- GENERAL keeps the client's contents: the acquiring transition's old layout is the image's true layout, and the UNDEFINED at creation is a placeholder
+- wrap the image in wgpu with RESOURCE as its initial state, so wgpu adds no barrier of its own before sampling
 - images that were never acquired are not released
 - require VK_EXT_queue_family_foreign
 
-Fork commit: https://github.com/Pandapip1/bevy-dmabuf/commit/1c174937671983674f0bf19d35f7bbacfafb9bf9
+Fork commit: https://github.com/Pandapip1/bevy-dmabuf/commit/a23023a83ab46e2a1a8fd19c092b5885a1721bdf
 
 diff --git a/src/import.rs b/src/import.rs
-index f9d799a..d4fb289 100644
+index f9d799a..c19817f 100644
 --- a/src/import.rs
 +++ b/src/import.rs
 @@ -98,8 +98,14 @@ pub struct ImportedDmatexs(Arc<Mutex<HashMap<Handle<Image>, DmaImage>>>);
@@ -52,14 +54,12 @@ index f9d799a..d4fb289 100644
                  .0
                  .lock()
                  .inspect_err(|e| error!("Unable to lock dmatexs: {e}"))
-@@ -241,15 +247,22 @@ fn memory_barrier(
-             }
+@@ -242,36 +248,67 @@ fn memory_barrier(
  
              let vk_submit_span = debug_span!("VK dmatex image acquire").entered();
--            for image in texes
+             for image in texes
 -                .iter()
 -                .filter_map(|v| match v.1 {
-+            for (image, ownership) in texes
 +                .values()
 +                .filter_map(|v| match v {
                      DmaImage::UnImported(_, _, _) => None,
@@ -67,45 +67,75 @@ index f9d799a..d4fb289 100644
 +                    DmaImage::Imported(tex, ownership) | DmaImage::Applied(tex, ownership) => {
 +                        Some((tex, *ownership))
 +                    }
-+                })
+                 })
+-                .filter_map(|i| {
 +                .filter(|(_, ownership)| {
 +                    matches!(queue_transfer_direction, ImageQueueTransfer::Acquire)
 +                        || *ownership == Ownership::Acquired
-                 })
--                .filter_map(|i| {
-+                .filter_map(|(i, ownership)| {
++                })
++                .filter_map(|(i, _)| {
                      i.texture
                          .as_hal::<Vulkan, _, _>(|i| i.map(|i| i.raw_handle()))
-+                        .map(|image| (image, ownership))
                  })
              {
++                let (src_stage, dst_stage) = match queue_transfer_direction {
++                    ImageQueueTransfer::Acquire => (
++                        vk::PipelineStageFlags::TOP_OF_PIPE,
++                        vk::PipelineStageFlags::ALL_COMMANDS,
++                    ),
++                    ImageQueueTransfer::Release => (
++                        vk::PipelineStageFlags::ALL_COMMANDS,
++                        vk::PipelineStageFlags::BOTTOM_OF_PIPE,
++                    ),
++                };
                  vk_dev.cmd_pipeline_barrier(
-@@ -262,12 +275,19 @@ fn memory_barrier(
+                     buffer,
+-                    vk::PipelineStageFlags::TOP_OF_PIPE,
+-                    vk::PipelineStageFlags::BOTTOM_OF_PIPE,
++                    src_stage,
++                    dst_stage,
+                     vk::DependencyFlags::empty(),
+                     &[],
+                     &[],
                      &[vk::ImageMemoryBarrier {
-                         src_access_mask: vk::AccessFlags::NONE,
-                         dst_access_mask: vk::AccessFlags::NONE,
+-                        src_access_mask: vk::AccessFlags::NONE,
+-                        dst_access_mask: vk::AccessFlags::NONE,
 -                        old_layout: vk::ImageLayout::GENERAL,
-+                        old_layout: match ownership {
-+                            Ownership::Foreign => vk::ImageLayout::UNDEFINED,
-+                            Ownership::Acquired => vk::ImageLayout::GENERAL,
-+                        },
-                         new_layout: vk::ImageLayout::GENERAL,
+-                        new_layout: vk::ImageLayout::GENERAL,
 -                        // TODO: might want to use vk::QUEUE_FAMILY_FOREIGN_EXT instead
--                        src_queue_family_index: match queue_transfer_direction {
++                        src_access_mask: match queue_transfer_direction {
++                            ImageQueueTransfer::Acquire => vk::AccessFlags::NONE,
++                            ImageQueueTransfer::Release => vk::AccessFlags::SHADER_READ,
++                        },
++                        dst_access_mask: match queue_transfer_direction {
++                            ImageQueueTransfer::Acquire => vk::AccessFlags::SHADER_READ,
++                            ImageQueueTransfer::Release => vk::AccessFlags::NONE,
++                        },
++                        old_layout: match queue_transfer_direction {
++                            ImageQueueTransfer::Acquire => vk::ImageLayout::GENERAL,
++                            ImageQueueTransfer::Release => {
++                                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL
++                            }
++                        },
++                        new_layout: match queue_transfer_direction {
++                            ImageQueueTransfer::Acquire => {
++                                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL
++                            }
++                            ImageQueueTransfer::Release => vk::ImageLayout::GENERAL,
++                        },
+                         src_queue_family_index: match queue_transfer_direction {
 -                            ImageQueueTransfer::Acquire => vk::QUEUE_FAMILY_EXTERNAL,
--                            ImageQueueTransfer::Release => dev.queue_family_index(),
-+                        src_queue_family_index: match (&queue_transfer_direction, ownership) {
-+                            (ImageQueueTransfer::Acquire, Ownership::Foreign) => {
-+                                vk::QUEUE_FAMILY_FOREIGN_EXT
-+                            }
-+                            (ImageQueueTransfer::Acquire, Ownership::Acquired) => {
-+                                vk::QUEUE_FAMILY_EXTERNAL
-+                            }
-+                            (ImageQueueTransfer::Release, _) => dev.queue_family_index(),
++                            ImageQueueTransfer::Acquire => vk::QUEUE_FAMILY_FOREIGN_EXT,
+                             ImageQueueTransfer::Release => dev.queue_family_index(),
                          },
                          dst_queue_family_index: match queue_transfer_direction {
                              ImageQueueTransfer::Acquire => dev.queue_family_index(),
-@@ -350,6 +370,15 @@ fn memory_barrier(
+-                            ImageQueueTransfer::Release => vk::QUEUE_FAMILY_EXTERNAL,
++                            ImageQueueTransfer::Release => vk::QUEUE_FAMILY_FOREIGN_EXT,
+                         },
+                         image,
+                         subresource_range: vk::ImageSubresourceRange {
+@@ -350,6 +387,15 @@ fn memory_barrier(
              };
              vk_dev.destroy_semaphore(timeline_semaphore, None);
              vk_dev.destroy_command_pool(command_pool, None);
@@ -121,7 +151,7 @@ index f9d799a..d4fb289 100644
          })
      };
  }
-@@ -365,7 +394,7 @@ fn insert_dmatex_into_gpu_images(
+@@ -365,7 +411,7 @@ fn insert_dmatex_into_gpu_images(
      for handle in handles {
          // filter out outdated dmatexs
          if gpu_images.get(&handle).is_none() {
@@ -130,7 +160,7 @@ index f9d799a..d4fb289 100644
                  imported.remove(&handle);
              }
              continue;
-@@ -376,7 +405,7 @@ fn insert_dmatex_into_gpu_images(
+@@ -376,7 +422,7 @@ fn insert_dmatex_into_gpu_images(
              match import_texture(&device, dmabuf, on_drop, usage) {
                  Ok(tex) => {
                      debug!("imported dmatex");
@@ -139,7 +169,7 @@ index f9d799a..d4fb289 100644
                  }
                  Err(err) => {
                      error!("failed to import dmatex: {err}");
-@@ -389,7 +418,8 @@ fn insert_dmatex_into_gpu_images(
+@@ -389,7 +435,8 @@ fn insert_dmatex_into_gpu_images(
              continue;
          };
  
@@ -149,7 +179,7 @@ index f9d799a..d4fb289 100644
              debug!("setting texture view!");
              render_tex.texture_view = tex.texture_view.clone();
              render_tex.size = tex.texture.size();
-@@ -398,8 +428,8 @@ fn insert_dmatex_into_gpu_images(
+@@ -398,8 +445,8 @@ fn insert_dmatex_into_gpu_images(
          } else {
              error!("unreachable");
          }
@@ -160,6 +190,21 @@ index f9d799a..d4fb289 100644
          }
      }
  }
+@@ -785,9 +832,11 @@ pub fn import_texture(
+         )
+     };
+     let wgpu_texture = unsafe {
+-        device
+-            .wgpu_device()
+-            .create_texture_from_hal::<Vulkan>(texture, &wgpu_desc)
++        device.wgpu_device().create_texture_from_hal::<Vulkan>(
++            texture,
++            &wgpu_desc,
++            TextureUses::RESOURCE,
++        )
+     };
+     let texture = Texture::from(wgpu_texture);
+     let texture_view = texture.create_view(&TextureViewDescriptor {
 diff --git a/src/lib.rs b/src/lib.rs
 index bc91fec..614beaf 100644
 --- a/src/lib.rs
