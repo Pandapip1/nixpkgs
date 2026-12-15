@@ -1,0 +1,26 @@
+hal/vulkan: stop silencing VUID-VkSwapchainCreateInfoKHR-pNext-07781
+
+- wgpu-core now clamps the swapchain extent to the surface's extents
+- the validation message reports a real bug again (gfx-rs/wgpu#6927)
+
+Fork commit: https://github.com/Pandapip1/wgpu/commit/655656f6db661af255694a1125b287ab2255140a
+
+diff --git a/src/vulkan/instance.rs b/src/vulkan/instance.rs
+index 2c88013b5..ae5a728e2 100644
+--- a/src/vulkan/instance.rs
++++ b/src/vulkan/instance.rs
+@@ -42,14 +42,6 @@ unsafe extern "system" fn debug_utils_messenger_callback(
+         }
+     }
+ 
+-    // Silence Vulkan Validation error "VUID-VkSwapchainCreateInfoKHR-pNext-07781"
+-    // This happens when a surface is configured with a size outside the allowed extent.
+-    // It's a false positive due to the inherent racy-ness of surface resizing.
+-    const VUID_VKSWAPCHAINCREATEINFOKHR_PNEXT_07781: i32 = 0x4c8929c1;
+-    if cd.message_id_number == VUID_VKSWAPCHAINCREATEINFOKHR_PNEXT_07781 {
+-        return vk::FALSE;
+-    }
+-
+     // Silence Vulkan Validation error "VUID-VkRenderPassBeginInfo-framebuffer-04627"
+     // if the OBS layer is enabled. This is a bug in the OBS layer. As the OBS layer
+     // does not have a version number they increment, there is no way to qualify the

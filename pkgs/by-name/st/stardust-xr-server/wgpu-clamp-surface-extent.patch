@@ -1,0 +1,118 @@
+core: clamp the surface extent to the supported extents
+
+- surface_configure clamps width and height to SurfaceCapabilities::extents
+- fixes VUID-VkSwapchainCreateInfoKHR-pNext-07781 (gfx-rs/wgpu#6927) when the window is smaller than the config
+- the presentation stores the clamped config, so surface textures have the swapchain's size
+- surface_configure returns the applied configuration
+- the wgpu dispatch configure returns it; the webgpu backend returns its input
+- wgpu::Surface stores it, so SurfaceTexture.texture.size() is the real size
+- validate_surface_configuration moves to module level so it can be unit tested
+
+Fork commit: https://github.com/Pandapip1/wgpu/commit/c423e4b3c9913c03a333a40bfffceffd3dc8ff46
+
+diff --git a/src/api/surface.rs b/src/api/surface.rs
+index 66bcdbd9c..b6a3d6671 100644
+--- a/src/api/surface.rs
++++ b/src/api/surface.rs
+@@ -75,16 +75,20 @@ impl Surface<'_> {
+ 
+     /// Initializes [`Surface`] for presentation.
+     ///
++    /// `config.width` and `config.height` are clamped to the extents the surface
++    /// supports. Textures returned by [`Surface::get_current_texture`] have the
++    /// clamped size.
++    ///
+     /// # Panics
+     ///
+     /// - A old [`SurfaceTexture`] is still alive referencing an old surface.
+     /// - Texture format requested is unsupported on the surface.
+     /// - `config.width` or `config.height` is zero.
+     pub fn configure(&self, device: &Device, config: &SurfaceConfiguration) {
+-        self.inner.configure(&device.inner, config);
++        let applied_config = self.inner.configure(&device.inner, config);
+ 
+         let mut conf = self.config.lock();
+-        *conf = Some(config.clone());
++        *conf = Some(applied_config);
+     }
+ 
+     /// Returns the next texture to be presented by the swapchain for drawing.
+diff --git a/src/backend/webgpu.rs b/src/backend/webgpu.rs
+index dfb272b2d..bb9eece60 100644
+--- a/src/backend/webgpu.rs
++++ b/src/backend/webgpu.rs
+@@ -3674,7 +3674,11 @@ impl dispatch::SurfaceInterface for WebSurface {
+         }
+     }
+ 
+-    fn configure(&self, device: &dispatch::DispatchDevice, config: &crate::SurfaceConfiguration) {
++    fn configure(
++        &self,
++        device: &dispatch::DispatchDevice,
++        config: &crate::SurfaceConfiguration,
++    ) -> crate::SurfaceConfiguration {
+         let device = device.as_webgpu();
+ 
+         match self.canvas {
+@@ -3713,6 +3717,7 @@ impl dispatch::SurfaceInterface for WebSurface {
+             .collect::<js_sys::Array>();
+         mapped.set_view_formats(&mapped_view_formats);
+         self.context.configure(&mapped).unwrap();
++        config.clone()
+     }
+ 
+     fn get_current_texture(
+diff --git a/src/backend/wgpu_core.rs b/src/backend/wgpu_core.rs
+index d72865cce..8a3f59376 100644
+--- a/src/backend/wgpu_core.rs
++++ b/src/backend/wgpu_core.rs
+@@ -3423,16 +3423,24 @@ impl dispatch::SurfaceInterface for CoreSurface {
+             .unwrap_or_default()
+     }
+ 
+-    fn configure(&self, device: &dispatch::DispatchDevice, config: &crate::SurfaceConfiguration) {
++    fn configure(
++        &self,
++        device: &dispatch::DispatchDevice,
++        config: &crate::SurfaceConfiguration,
++    ) -> crate::SurfaceConfiguration {
+         let device = device.as_core();
+ 
+-        let error = self.context.0.surface_configure(self.id, device.id, config);
+-        if let Some(e) = error {
+-            self.context
+-                .handle_error_nolabel(&device.error_sink, e, "Surface::configure");
+-        } else {
+-            *self.configured_device.lock() = Some(device.id);
+-            *self.error_sink.lock() = Some(device.error_sink.clone());
++        match self.context.0.surface_configure(self.id, device.id, config) {
++            Ok(applied_config) => {
++                *self.configured_device.lock() = Some(device.id);
++                *self.error_sink.lock() = Some(device.error_sink.clone());
++                applied_config
++            }
++            Err(e) => {
++                self.context
++                    .handle_error_nolabel(&device.error_sink, e, "Surface::configure");
++                config.clone()
++            }
+         }
+     }
+ 
+diff --git a/src/dispatch.rs b/src/dispatch.rs
+index c33e558aa..bc48dae98 100644
+--- a/src/dispatch.rs
++++ b/src/dispatch.rs
+@@ -518,7 +518,11 @@ pub trait RenderBundleInterface: CommonTraits {}
+ pub trait SurfaceInterface: CommonTraits {
+     fn get_capabilities(&self, adapter: &DispatchAdapter) -> wgt::SurfaceCapabilities;
+ 
+-    fn configure(&self, device: &DispatchDevice, config: &crate::SurfaceConfiguration);
++    fn configure(
++        &self,
++        device: &DispatchDevice,
++        config: &crate::SurfaceConfiguration,
++    ) -> crate::SurfaceConfiguration;
+     fn get_current_texture(
+         &self,
+     ) -> (

@@ -1,0 +1,116 @@
+hal: restore `SurfaceCapabilities::extents`
+
+- restores the extent range that gfx-rs/wgpu#4796 removed
+- restored from #4796 for Vulkan (minImageExtent..=maxImageExtent), device-limit ranges elsewhere
+- DX12, Metal and GLES have no surface range, so they report 1x1..=the max 2D texture size
+- needed to keep swapchains inside the range (VUID-VkSwapchainCreateInfoKHR-pNext-07781, gfx-rs/wgpu#6927)
+
+Fork commit: https://github.com/Pandapip1/wgpu/commit/294c8f266b0703a83364397ceb2cb4054bac5137
+
+diff --git a/src/dx12/adapter.rs b/src/dx12/adapter.rs
+index e71e2fce3..a5868e057 100644
+--- a/src/dx12/adapter.rs
++++ b/src/dx12/adapter.rs
+@@ -824,6 +824,15 @@ impl crate::Adapter for super::Adapter {
+             // See https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgidevice1-setmaximumframelatency
+             maximum_frame_latency: 1..=16,
+             current_extent,
++            extents: wgt::Extent3d {
++                width: 1,
++                height: 1,
++                depth_or_array_layers: 1,
++            }..=wgt::Extent3d {
++                width: Direct3D12::D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION,
++                height: Direct3D12::D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION,
++                depth_or_array_layers: 1,
++            },
+             usage: crate::TextureUses::COLOR_TARGET
+                 | crate::TextureUses::COPY_SRC
+                 | crate::TextureUses::COPY_DST,
+diff --git a/src/gles/adapter.rs b/src/gles/adapter.rs
+index a46217296..da00b5554 100644
+--- a/src/gles/adapter.rs
++++ b/src/gles/adapter.rs
+@@ -1212,6 +1212,15 @@ impl crate::Adapter for super::Adapter {
+                 composite_alpha_modes: vec![wgt::CompositeAlphaMode::Opaque], //TODO
+                 maximum_frame_latency: 2..=2, //TODO, unused currently
+                 current_extent: None,
++                extents: wgt::Extent3d {
++                    width: 1,
++                    height: 1,
++                    depth_or_array_layers: 1,
++                }..=wgt::Extent3d {
++                    width: self.shared.limits.max_texture_dimension_2d,
++                    height: self.shared.limits.max_texture_dimension_2d,
++                    depth_or_array_layers: 1,
++                },
+                 usage: crate::TextureUses::COLOR_TARGET,
+             })
+         } else {
+diff --git a/src/lib.rs b/src/lib.rs
+index 4cc0ef80b..8c3f5a03c 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1824,6 +1824,11 @@ pub struct SurfaceCapabilities {
+     /// Current extent of the surface, if known.
+     pub current_extent: Option<wgt::Extent3d>,
+ 
++    /// Range of supported extents.
++    ///
++    /// `current_extent` must be inside this range.
++    pub extents: RangeInclusive<wgt::Extent3d>,
++
+     /// Supported texture usage flags.
+     ///
+     /// Must have at least `TextureUses::COLOR_TARGET`
+diff --git a/src/metal/adapter.rs b/src/metal/adapter.rs
+index ecff2b7a6..850d119f0 100644
+--- a/src/metal/adapter.rs
++++ b/src/metal/adapter.rs
+@@ -377,6 +377,15 @@ impl crate::Adapter for super::Adapter {
+             ],
+ 
+             current_extent,
++            extents: wgt::Extent3d {
++                width: 1,
++                height: 1,
++                depth_or_array_layers: 1,
++            }..=wgt::Extent3d {
++                width: pc.max_texture_size as u32,
++                height: pc.max_texture_size as u32,
++                depth_or_array_layers: 1,
++            },
+             usage: crate::TextureUses::COLOR_TARGET
+                 | crate::TextureUses::COPY_SRC
+                 | crate::TextureUses::COPY_DST
+diff --git a/src/vulkan/adapter.rs b/src/vulkan/adapter.rs
+index fd190fc34..86ee70c85 100644
+--- a/src/vulkan/adapter.rs
++++ b/src/vulkan/adapter.rs
+@@ -2330,6 +2330,18 @@ impl crate::Adapter for super::Adapter {
+             None
+         };
+ 
++        let min_extent = wgt::Extent3d {
++            width: caps.min_image_extent.width,
++            height: caps.min_image_extent.height,
++            depth_or_array_layers: 1,
++        };
++
++        let max_extent = wgt::Extent3d {
++            width: caps.max_image_extent.width,
++            height: caps.max_image_extent.height,
++            depth_or_array_layers: caps.max_image_array_layers,
++        };
++
+         let raw_present_modes = {
+             profiling::scope!("vkGetPhysicalDeviceSurfacePresentModesKHR");
+             match unsafe {
+@@ -2374,6 +2386,7 @@ impl crate::Adapter for super::Adapter {
+             // See https://github.com/gfx-rs/wgpu/issues/2869
+             maximum_frame_latency: (caps.min_image_count - 1)..=(max_image_count - 1), // Note this can't underflow since both `min_image_count` is at least one and we already patched `max_image_count`.
+             current_extent,
++            extents: min_extent..=max_extent,
+             usage: conv::map_vk_image_usage(caps.supported_usage_flags),
+             present_modes: raw_present_modes
+                 .into_iter()
