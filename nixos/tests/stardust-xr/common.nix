@@ -18,6 +18,10 @@
       NotifyAccess = "all";
       ExecStart = "${lib.getExe pkgs.stardust-xr-server} --force-flatscreen -e ${pkgs.writeShellScript "notifyReady" "systemd-notify --ready"}";
     };
-    environment.RUST_BACKTRACE = "full";
+    environment = {
+      RUST_BACKTRACE = "full";
+      VK_LAYER_PATH = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";
+      VK_INSTANCE_LAYERS = "VK_LAYER_KHRONOS_validation";
+    };
   };
 }

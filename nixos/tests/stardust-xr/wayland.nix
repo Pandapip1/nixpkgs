@@ -1,4 +1,9 @@
-{ lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   flatlandShell = pkgs.writeShellScript "flatland-panel-shell" ''
     exec ${lib.getExe pkgs.stardust-xr-flatland} --derez-with-item
@@ -25,8 +30,10 @@ in
     serviceConfig.ExecStart = "${lib.getExe pkgs.stardust-xr-wayland-service} --default-panel-shell-path ${flatlandShell} wayland-stardust";
     environment = {
       RUST_BACKTRACE = "full";
-      VK_LAYER_PATH = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";
-      VK_INSTANCE_LAYERS = "VK_LAYER_KHRONOS_validation";
+      inherit (config.systemd.user.services.stardust-xr-server.environment)
+        VK_LAYER_PATH
+        VK_INSTANCE_LAYERS
+        ;
     };
   };
 }

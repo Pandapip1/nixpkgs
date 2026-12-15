@@ -144,6 +144,7 @@ def center_occupied(path: Path) -> bool:
 
 
 VALIDATION_LAYER = "libVkLayer_khronos_validation.so"
+SERVER = "stardust-xr-server.service"
 WAYLAND_SERVICE = "stardust-xr-wayland-service.service"
 VALIDATION_MESSAGE = re.compile(r"Validation (?:Performance Warning|Warning|Error|Information)|VUID-|UNASSIGNED-")
 
@@ -156,19 +157,25 @@ def validation_messages(journal: str) -> tuple[str, ...]:
     return tuple(line for line in journal.splitlines() if VALIDATION_MESSAGE.search(line))
 
 
-def assert_validation_clean(machine, uid: str) -> None:
-    pid = machine.succeed(f"systemctl --user -M alice@.host show -p MainPID --value {WAYLAND_SERVICE}").strip()
-    mappings = layer_mappings(machine.succeed(f"cat /proc/{pid}/maps"))
-    if not mappings:
-        raise Exception(f"{VALIDATION_LAYER} is not loaded in {WAYLAND_SERVICE} (pid {pid})")
-    print(f"validation layer loaded in {WAYLAND_SERVICE} (pid {pid}): {mappings[0].split(maxsplit=5)[-1]}")
+def assert_validation_clean(machine, uid: str, *units: str) -> None:
+    for unit in units:
+        pid = machine.succeed(f"systemctl --user -M alice@.host show -p MainPID --value {unit}").strip()
+        mappings = layer_mappings(machine.succeed(f"cat /proc/{pid}/maps"))
+        if not mappings:
+            raise Exception(f"{VALIDATION_LAYER} is not loaded in {unit} (pid {pid})")
+        print(f"validation layer loaded in {unit} (pid {pid}): {mappings[0].split(maxsplit=5)[-1]}")
     machine.sleep(10)
-    journal = machine.succeed(f"journalctl --no-pager _UID={uid} _SYSTEMD_USER_UNIT={WAYLAND_SERVICE}")
-    messages = validation_messages(journal)
-    if messages:
-        print(journal)
-        raise Exception(f"{len(messages)} Vulkan validation messages from {WAYLAND_SERVICE}, first: {messages[0]}")
-    print(f"no Vulkan validation messages from {WAYLAND_SERVICE}")
+    failures = []
+    for unit in units:
+        journal = machine.succeed(f"journalctl --no-pager _UID={uid} _SYSTEMD_USER_UNIT={unit}")
+        messages = validation_messages(journal)
+        if messages:
+            print(journal)
+            failures.append(f"{len(messages)} Vulkan validation messages from {unit}, first: {messages[0]}")
+        else:
+            print(f"no Vulkan validation messages from {unit}")
+    if failures:
+        raise Exception("; ".join(failures))
 
 
 CHECKER_SPREAD = 16

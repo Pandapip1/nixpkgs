@@ -63,7 +63,7 @@
 
           retry(colorbar_shown, timeout=timedelta(minutes=3))
 
-      with subtest("The Wayland service runs the Vulkan validation layer without any validation message"):
-          assert_validation_clean(machine, "${uid}")
+      with subtest("The server and the Wayland service run the Vulkan validation layer without any validation message"):
+          assert_validation_clean(machine, "${uid}", SERVER, WAYLAND_SERVICE)
     '';
 }
