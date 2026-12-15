@@ -22,6 +22,8 @@
       RUST_BACKTRACE = "full";
       VK_LAYER_PATH = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";
       VK_INSTANCE_LAYERS = "VK_LAYER_KHRONOS_validation";
+      VK_KHRONOS_VALIDATION_DUPLICATE_MESSAGE_LIMIT = "0";
+      WGPU_DEBUG = "1";
     };
   };
 }
