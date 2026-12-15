@@ -1,0 +1,47 @@
+chore(cargo): drop the unused qoi image feature
+
+- nothing in the server loads QOI images
+- removes the qoi crate from the lockfile
+
+Fork commit: https://github.com/Pandapip1/stardust-xr-server/commit/9ef8c96ffc93a0b2857174012ffbb4c7b882f55b
+
+diff --git a/Cargo.lock b/Cargo.lock
+index e541caf..e418f66 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3373,7 +3373,6 @@ dependencies = [
+  "moxcms",
+  "num-traits",
+  "png",
+- "qoi",
+  "zune-core",
+  "zune-jpeg",
+ ]
+@@ -4898,15 +4897,6 @@ version = "0.1.28"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "b5a041e753da8b807c9255f28de81879c78c876392ff2469cde94799b2896b9d"
+ 
+-[[package]]
+-name = "qoi"
+-version = "0.4.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
+-dependencies = [
+- "bytemuck",
+-]
+-
+ [[package]]
+ name = "quick-xml"
+ version = "0.39.2"
+diff --git a/Cargo.toml b/Cargo.toml
+index 8c86c69..243f4ac 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -109,7 +109,6 @@ bevy = { version = "0.16", default-features = false, features = [
+ 	"wayland",
+ 	"mp3",
+ 	"wav",
+-	"qoi",
+ 	"png",
+ 	"hdr",
+ 	"jpeg",

@@ -29,6 +29,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
     hash = "sha256-tQOjYiUDXvZdDV+7DcdLLGMIDTVy975Bo9Zf5aPyYKc=";
   };
 
+  cargoPatches = [ ./drop-qoi-feature.patch ];
+
   patches = [
     ./software-drm-sync-node.patch
     ./skip-empty-text.patch
@@ -37,7 +39,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     ./oit-lines-no-colour-writes.patch
   ];
 
-  cargoHash = "sha256-Y8OnHdyXGup1/AzPhdm97bt1gsgl2d7N2dIR2FN/+EA=";
+  cargoHash = "sha256-wWGgZpCGrac0oc04aHigAC29L0cVdjP6Ud0udnbJ4Js=";
 
   postPatch = ''
     patch -p1 -d "$cargoDepsCopy"/source-registry-*/xkbcommon-rs-[0-9]* < ${./xkbcommon-rs-default-config-root.patch}
