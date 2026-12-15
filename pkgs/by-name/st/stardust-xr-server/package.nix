@@ -46,6 +46,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
     patch -p1 -d "$cargoDepsCopy"/source-registry-*/bevy_gizmos-[0-9]* < ${./bevy-gizmos-2d-at-use-time.patch}
     patch -p1 -d "$cargoDepsCopy"/source-git-*/wgpu-hal-[0-9]* < ${./wgpu-hal-uninitialized-layout.patch}
     patch -p1 -d "$cargoDepsCopy"/source-git-*/naga-[0-9]* < ${./naga-relaxed-atomics.patch}
+    patch -p1 -d "$cargoDepsCopy"/source-git-*/naga-[0-9]* < ${./naga-pointer-types-by-base-id.patch}
+    patch -p1 -d "$cargoDepsCopy"/source-git-*/naga-[0-9]* < ${./naga-originating-global-non-pointer.patch}
+    patch -p1 -d "$cargoDepsCopy"/source-git-*/naga-[0-9]* < ${./naga-implicit-layouts.patch}
   '';
 
   env.DFLT_XKB_CONFIG_ROOT = "${xkeyboard-config}/share/X11/xkb";

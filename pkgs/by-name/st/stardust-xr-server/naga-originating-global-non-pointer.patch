@@ -1,0 +1,24 @@
+[naga] Return None from originating_global for non-pointer chains
+
+- `Function::originating_global` returns `None` for any expression that is not an `Access`/`AccessIndex` chain to a global, instead of panicking, as upstream did in bf5c6cff4
+- Prerequisite for the gfx-rs/wgpu#11173 backport, which calls it on every cached expression to skip dead pointer chains to unused globals
+
+Fork commit: https://github.com/Pandapip1/wgpu/commit/59eccd116877db6818f4f0993eba3ee47fac7730
+
+diff --git a/src/proc/mod.rs b/src/proc/mod.rs
+index fafac8cb3..6b84e3075 100644
+--- a/src/proc/mod.rs
++++ b/src/proc/mod.rs
+@@ -570,10 +570,8 @@ impl crate::Function {
+                 crate::Expression::Access { base, .. } => base,
+                 crate::Expression::AccessIndex { base, .. } => base,
+                 crate::Expression::GlobalVariable(handle) => return Some(handle),
+-                crate::Expression::LocalVariable(_) => return None,
+-                crate::Expression::FunctionArgument(_) => return None,
+-                // There are no other expressions that produce pointer values.
+-                _ => unreachable!(),
++                // Other expressions are not on this path to a global.
++                _ => return None,
+             }
+         }
+     }
