@@ -71,7 +71,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
     patch -p1 -d "$cargoDepsCopy"/source-registry-*/xkbcommon-rs-[0-9]* < ${./xkbcommon-rs-generated-keysym-bounds.patch}
     ${lib.getExe keysymGenerator} ${lib.getDev libxkbcommon}/include/xkbcommon/xkbcommon-keysyms.h \
       "$cargoDepsCopy"/source-registry-*/xkbcommon-rs-[0-9]*/src/keysyms_generated_phf.rs
-    patch -p1 -d "$cargoDepsCopy"/source-registry-*/input-event-codes-[0-9]* < ${./input-event-codes-portable.patch}
     patch -p1 -d "$cargoDepsCopy"/source-git-*/bevy-dmabuf-[0-9]* < ${./bevy-dmabuf-instance-version.patch}
     patch -p1 -d "$cargoDepsCopy"/source-git-*/bevy-dmabuf-[0-9]* < ${./bevy-dmabuf-foreign-acquire.patch}
     patch -p1 -d "$cargoDepsCopy"/source-registry-*/bevy_gizmos-[0-9]* < ${./bevy-gizmos-2d-at-use-time.patch}
