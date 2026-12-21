@@ -40,8 +40,8 @@ commit still receive input.
  					let mut mapped_lock = toplevel.mapped.lock();
  					// *surface.panel_item.lock() = Arc::downgrade(&mapped_inner.panel_item);
  					mapped_lock.replace(mapped_inner);
-@@ -155,6 +154,7 @@
- 						toplevel
+@@ -150,6 +149,7 @@
+ 					toplevel
  						.wl_surface()
  						.apply_buffered_surface_update_recursive();
 +					tracing::debug!("Mapped xdg_toplevel");
