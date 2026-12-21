@@ -23,6 +23,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     ./allow-toplevel-without-seat.patch
     ./software-drm-sync-node.patch
     ./keep-shm-upload-alive.patch
+    ./keymap-store-diagnostics.patch
   ];
 
   cargoHash = "sha256-pTf007HTBV3rGgUNaREus3WgmGefrypWkR/Ua3zUTSg=";
