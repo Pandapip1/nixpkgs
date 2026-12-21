@@ -43,6 +43,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   postPatch = ''
     patch -p1 -d "$cargoDepsCopy"/source-registry-*/xkbcommon-rs-[0-9]* < ${./xkbcommon-rs-default-config-root.patch}
+    patch -p1 -d "$cargoDepsCopy"/source-registry-*/input-event-codes-[0-9]* < ${./input-event-codes-portable.patch}
     patch -p1 -d "$cargoDepsCopy"/source-git-*/bevy-dmabuf-[0-9]* < ${./bevy-dmabuf-instance-version.patch}
     patch -p1 -d "$cargoDepsCopy"/source-git-*/bevy-dmabuf-[0-9]* < ${./bevy-dmabuf-foreign-acquire.patch}
     patch -p1 -d "$cargoDepsCopy"/source-registry-*/bevy_gizmos-[0-9]* < ${./bevy-gizmos-2d-at-use-time.patch}
