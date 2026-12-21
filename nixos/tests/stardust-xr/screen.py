@@ -167,7 +167,10 @@ def assert_validation_clean(machine, uid: str, *units: str) -> None:
     machine.sleep(10)
     failures = []
     for unit in units:
-        journal = machine.succeed(f"journalctl --no-pager _UID={uid} _SYSTEMD_USER_UNIT={unit}")
+        journal = machine.succeed(f"journalctl --no-pager -o cat _UID={uid} _SYSTEMD_USER_UNIT={unit}")
+        if not journal.strip():
+            failures.append(f"No journal entries for {unit}, cannot verify Vulkan validation")
+            continue
         messages = validation_messages(journal)
         if messages:
             print(journal)
