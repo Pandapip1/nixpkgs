@@ -54,6 +54,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     patch -p1 -d "$cargoDepsCopy"/source-git-*/wgpu-core-[0-9]* < ${./wgpu-core-validate-applied-extent.patch}
     patch -p1 -d "$cargoDepsCopy"/source-git-*/wgpu-[0-9]* < ${./wgpu-texture-from-hal-initial-state.patch}
     patch -p1 -d "$cargoDepsCopy"/source-git-*/wgpu-[0-9]* < ${./wgpu-clamp-surface-extent.patch}
+    patch -p1 -d "$cargoDepsCopy"/source-git-*/wgpu-[0-9]* < ${./wgpu-cache-accepted-surface-configuration.patch}
     patch -p1 -d "$cargoDepsCopy"/source-git-*/bevy_mod_openxr-[0-9]* < ${./bevy-mod-openxr-texture-from-hal-initial-state.patch}
     patch -p1 -d "$cargoDepsCopy"/source-git-*/naga-[0-9]* < ${./naga-relaxed-atomics.patch}
     patch -p1 -d "$cargoDepsCopy"/source-git-*/naga-[0-9]* < ${./naga-pointer-types-by-base-id.patch}

@@ -1,0 +1,88 @@
+wgpu: keep the last accepted surface configuration on validation errors
+
+A handled configuration error can leave the previous swapchain active.
+Return an applied configuration only on success so the next texture
+reports the dimensions and format of that swapchain.
+
+Fork commit: https://github.com/Pandapip1/wgpu/commit/d215d67961a8780233a288104e392bcaed729b8e
+
+diff --git a/src/api/surface.rs b/src/api/surface.rs
+index b6a3d66715dc1f4a249f7197f7e6bad8fbe2b06d..307c473a5add226ae31b53a9e7f216017381c12b 100644
+--- a/src/api/surface.rs
++++ b/src/api/surface.rs
+@@ -85,10 +85,9 @@ impl Surface<'_> {
+     /// - Texture format requested is unsupported on the surface.
+     /// - `config.width` or `config.height` is zero.
+     pub fn configure(&self, device: &Device, config: &SurfaceConfiguration) {
+-        let applied_config = self.inner.configure(&device.inner, config);
+-
+-        let mut conf = self.config.lock();
+-        *conf = Some(applied_config);
++        if let Some(applied_config) = self.inner.configure(&device.inner, config) {
++            *self.config.lock() = Some(applied_config);
++        }
+     }
+
+     /// Returns the next texture to be presented by the swapchain for drawing.
+diff --git a/src/backend/webgpu.rs b/src/backend/webgpu.rs
+index bb9eece609393f6f8e34dcc921d208ea4c379065..52bd883d4d8b2209ed8976b5c37eb633b1baf4dc 100644
+--- a/src/backend/webgpu.rs
++++ b/src/backend/webgpu.rs
+@@ -3678,7 +3678,7 @@ impl dispatch::SurfaceInterface for WebSurface {
+         &self,
+         device: &dispatch::DispatchDevice,
+         config: &crate::SurfaceConfiguration,
+-    ) -> crate::SurfaceConfiguration {
++    ) -> Option<crate::SurfaceConfiguration> {
+         let device = device.as_webgpu();
+
+         match self.canvas {
+@@ -3717,7 +3717,7 @@ impl dispatch::SurfaceInterface for WebSurface {
+             .collect::<js_sys::Array>();
+         mapped.set_view_formats(&mapped_view_formats);
+         self.context.configure(&mapped).unwrap();
+-        config.clone()
++        Some(config.clone())
+     }
+
+     fn get_current_texture(
+diff --git a/src/backend/wgpu_core.rs b/src/backend/wgpu_core.rs
+index 8a3f593761b6da993286b01b96bd7f3994885f6c..1105e57b3eaf7f9a97af65fed54f994b1aee2f82 100644
+--- a/src/backend/wgpu_core.rs
++++ b/src/backend/wgpu_core.rs
+@@ -3427,19 +3427,19 @@ impl dispatch::SurfaceInterface for CoreSurface {
+         &self,
+         device: &dispatch::DispatchDevice,
+         config: &crate::SurfaceConfiguration,
+-    ) -> crate::SurfaceConfiguration {
++    ) -> Option<crate::SurfaceConfiguration> {
+         let device = device.as_core();
+
+         match self.context.0.surface_configure(self.id, device.id, config) {
+             Ok(applied_config) => {
+                 *self.configured_device.lock() = Some(device.id);
+                 *self.error_sink.lock() = Some(device.error_sink.clone());
+-                applied_config
++                Some(applied_config)
+             }
+             Err(e) => {
+                 self.context
+                     .handle_error_nolabel(&device.error_sink, e, "Surface::configure");
+-                config.clone()
++                None
+             }
+         }
+     }
+diff --git a/src/dispatch.rs b/src/dispatch.rs
+index bc48dae989e55491a0ee4d2631f8b47b4e077ac4..e9d4bf7dd12246ee3ea04b44c744b0fcc9275952 100644
+--- a/src/dispatch.rs
++++ b/src/dispatch.rs
+@@ -522,7 +522,7 @@ pub trait SurfaceInterface: CommonTraits {
+         &self,
+         device: &DispatchDevice,
+         config: &crate::SurfaceConfiguration,
+-    ) -> crate::SurfaceConfiguration;
++    ) -> Option<crate::SurfaceConfiguration>;
+     fn get_current_texture(
+         &self,
+     ) -> (
