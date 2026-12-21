@@ -1,0 +1,36 @@
+keysym_map_gen: generate the keysym tables from xkbcommon-keysyms.h
+
+- read the keysyms from libxkbcommon's xkbcommon-keysyms.h at a path given on the command line, instead of the xorgproto headers under /usr/include/X11
+- write Keysym::new(value) instead of named xkeysym constants, so the tables can hold keysyms newer than the xkeysym release
+- take NoSymbol and hpYdiaeresis from the header like every other keysym; NoSymbol now sorts in case-insensitive order in NAME_TO_KEYSYM
+- generate the keysym bounds (XKB_KEYSYM_{MIN,MAX}_{ASSIGNED,EXPLICIT}, XKB_KEYSYM_COUNT_EXPLICIT, XKB_KEYSYM_NAME_MAX_SIZE) the way libxkbcommon's update-keysyms-derived-headers.py does, so they always match the tables
+- regenerate src/keysyms_generated_phf.rs from libxkbcommon 1.7.0's header; the names are the same as before plus hpYdiaeresis, and XKB_KEYSYM_NAME_MAX_SIZE counts the terminating NUL as in current libxkbcommon
+- drop the now unused heck dependency
+
+Fork commit: https://github.com/Pandapip1/xkbcommon-rs/commit/2ae704072abdfa374cba87261ad633cfe81f83e4
+
+diff --git a/src/keysyms.rs b/src/keysyms.rs
+index 3935ef4..ca401bd 100644
+--- a/src/keysyms.rs
++++ b/src/keysyms.rs
+@@ -58,16 +58,14 @@ use crate::keysyms_generated_phf::{KEYSYM_TO_NAME, NAME_TO_KEYSYM};
+
+ #[allow(dead_code)]
+ mod constants {
++    pub use crate::keysyms_generated_phf::{
++        XKB_KEYSYM_COUNT_EXPLICIT, XKB_KEYSYM_MAX_ASSIGNED, XKB_KEYSYM_MAX_EXPLICIT,
++        XKB_KEYSYM_MIN_ASSIGNED, XKB_KEYSYM_MIN_EXPLICIT, XKB_KEYSYM_NAME_MAX_SIZE,
++    };
+     pub const XKB_KEYSYM_MIN: u32 = 0;
+-    pub const XKB_KEYSYM_MIN_ASSIGNED: u32 = 0;
+-    pub const XKB_KEYSYM_MAX_ASSIGNED: u32 = 0x1008ffb8;
+-    pub const XKB_KEYSYM_MIN_EXPLICIT: u32 = 0;
+-    pub const XKB_KEYSYM_MAX_EXPLICIT: u32 = 0x1008ffb8;
+-    pub const XKB_KEYSYM_COUNT_EXPLICIT: usize = 2446;
+     pub const XKB_KEYSYM_UNICODE_OFFSET: u32 = 0x01000000;
+     pub const XKB_KEYSYM_UNICODE_MIN: u32 = 0x01000100;
+     pub const XKB_KEYSYM_UNICODE_MAX: u32 = 0x0110ffff;
+-    pub const XKB_KEYSYM_NAME_MAX_SIZE: usize = 27;
+ }
+
+ pub use constants::*;

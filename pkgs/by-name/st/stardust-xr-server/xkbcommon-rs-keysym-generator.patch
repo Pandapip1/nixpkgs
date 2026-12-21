@@ -1,0 +1,359 @@
+keysym_map_gen: generate the keysym tables from xkbcommon-keysyms.h
+
+- read the keysyms from libxkbcommon's xkbcommon-keysyms.h at a path given on the command line, instead of the xorgproto headers under /usr/include/X11
+- write Keysym::new(value) instead of named xkeysym constants, so the tables can hold keysyms newer than the xkeysym release
+- take NoSymbol and hpYdiaeresis from the header like every other keysym; NoSymbol now sorts in case-insensitive order in NAME_TO_KEYSYM
+- generate the keysym bounds (XKB_KEYSYM_{MIN,MAX}_{ASSIGNED,EXPLICIT}, XKB_KEYSYM_COUNT_EXPLICIT, XKB_KEYSYM_NAME_MAX_SIZE) the way libxkbcommon's update-keysyms-derived-headers.py does, so they always match the tables
+- regenerate src/keysyms_generated_phf.rs from libxkbcommon 1.7.0's header; the names are the same as before plus hpYdiaeresis, and XKB_KEYSYM_NAME_MAX_SIZE counts the terminating NUL as in current libxkbcommon
+- drop the now unused heck dependency
+
+Fork commit: https://github.com/Pandapip1/xkbcommon-rs/commit/2ae704072abdfa374cba87261ad633cfe81f83e4
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 45c4d80..249bfe5 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -370,12 +370,6 @@ version = "0.15.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "bf151400ff0baff5465007dd2f3e717f3fe502074ca563069ce3a6629d07b289"
+
+-[[package]]
+-name = "heck"
+-version = "0.4.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "95505c38b4572b2d910cecb0281560f54b440a19336cbbcb27bf6ce6adc6f5a8"
+-
+ [[package]]
+ name = "heck"
+ version = "0.5.0"
+@@ -564,7 +558,6 @@ name = "keysym-generator"
+ version = "0.1.0"
+ dependencies = [
+  "anyhow",
+- "heck 0.4.1",
+  "regex",
+  "tracing",
+  "tracing-subscriber",
+@@ -1159,7 +1152,7 @@ version = "0.26.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "4c6bee85a5a24955dc440386795aa378cd9cf82acd5f764469152d2270e581be"
+ dependencies = [
+- "heck 0.5.0",
++ "heck",
+  "proc-macro2",
+  "quote",
+  "rustversion",
+diff --git a/keysym_map_gen/Cargo.toml b/keysym_map_gen/Cargo.toml
+index b00117b..1f684a2 100644
+--- a/keysym_map_gen/Cargo.toml
++++ b/keysym_map_gen/Cargo.toml
+@@ -24,7 +24,6 @@ publish = false
+
+ [dependencies]
+ anyhow = "1.0.57"
+-heck = "0.4.0"
+ regex = "1.5.6"
+ tracing = "0.1.34"
+ tracing-subscriber = "0.3.11"
+diff --git a/keysym_map_gen/Justfile b/keysym_map_gen/Justfile
+index 92a27cf..7d2e155 100644
+--- a/keysym_map_gen/Justfile
++++ b/keysym_map_gen/Justfile
+@@ -21,7 +21,8 @@ keysyms:
+         --name keysym_generator \
+         --mount type=bind,source="$(pwd)/..",target=/xkeysym \
+         archlinux:base \
+-        sh -c "pacman -Syu rust xorgproto --noconfirm && \
++        sh -c "pacman -Syu rust libxkbcommon --noconfirm && \
+         cargo run --manifest-path /xkeysym/keysym_map_gen/Cargo.toml \
++           /usr/include/xkbcommon/xkbcommon-keysyms.h \
+            /xkeysym/src/keysyms_generated_phf.rs"
+
+diff --git a/keysym_map_gen/README.md b/keysym_map_gen/README.md
+index c56b365..87dfcc1 100644
+--- a/keysym_map_gen/README.md
++++ b/keysym_map_gen/README.md
+@@ -1,3 +1,9 @@
+ # keysym-map-gen
+
+ A generator for the `KEYSYM_TO_NAME` and `NAME_TO_KEYSYM` lookup tables, based on the keysym generator for the `xkeysym` crate.
++
++It reads the keysyms from libxkbcommon's `xkbcommon-keysyms.h` and also writes the keysym bounds derived from them:
++
++```sh
++cargo run -p keysym-generator -- /usr/include/xkbcommon/xkbcommon-keysyms.h src/keysyms_generated_phf.rs
++```
+diff --git a/keysym_map_gen/src/main.rs b/keysym_map_gen/src/main.rs
+index 31bbd1a..cfdba54 100644
+--- a/keysym_map_gen/src/main.rs
++++ b/keysym_map_gen/src/main.rs
+@@ -23,45 +23,34 @@
+  *
+  */
+
+-//! A generator that takes the system keysyms and compiles them into
+-//! a list of Rust constants.
++//! A generator that takes the keysyms defined in libxkbcommon's
++//! `xkbcommon-keysyms.h` and compiles them into the keysym lookup
++//! tables and the keysym bounds derived from them.
+ //!
+-//! For some reason, the official source of truth for X11 keysyms are
+-//! the "keysymdef" files distributed in the X11 package. Parsing
+-//! these files typically involves using regexes to extract the values
+-//! and converting to the more important values. Why this source
+-//! isn't in a more conventionally parsed format, like JSON or even
+-//! XML, is a mystery.
+-//!
+-//! I challenged myself to write a parser that preforms most of its
+-//! processing in a single iterator combinator. I partially succeeded,
+-//! but overall I lean a little too much on the last `for_each()`.
++//! libxkbcommon derives its own tables and bounds from the same header
++//! (see its `scripts/update-keysyms-derived-headers.py`), so the names,
++//! their order and the bounds match the libxkbcommon release that
++//! provides the header.
+
+ use anyhow::Result;
+ use regex::Regex;
+ use std::{
++    collections::BTreeMap,
+     env,
+     fmt::Write as _,
+     fs,
+     io::{prelude::*, BufReader, BufWriter},
+-    path::Path,
+ };
+
+ fn main() -> Result<()> {
+     tracing_subscriber::fmt::init();
+
+-    // get the list of files to process
+-    let prefix = Path::new("/usr/include/X11/");
+-    let files = [
+-        "keysymdef.h",
+-        "XF86keysym.h",
+-        "Sunkeysym.h",
+-        "DECkeysym.h",
+-        "HPkeysym.h",
+-    ];
++    let mut args = env::args_os().skip(1);
++    let inpath = args.next().expect("path to xkbcommon-keysyms.h");
++    let outpath = args.next().expect("output file name");
+
+-    // open the output file
+-    let outpath = env::args_os().nth(1).expect("output file name");
++    tracing::info!("Opening {:?}", inpath);
++    let infile = BufReader::new(fs::File::open(&inpath)?);
+     let mut outfile = BufWriter::new(fs::File::create(outpath)?);
+
+     write!(
+@@ -96,96 +85,55 @@ use xkeysym::Keysym;
+     )?;
+
+     // we're looking for lines of the following form:
+-    // #define {some prefix}XK_{some key name} {some key code}
+-    // the keycode may be wrapped in _EVDEVK(*), wchich means we have to
+-    // add to it
+-    //
+-    // the keycode will always be in hexadecimal (0x2F) form
+-    let line_matcher = Regex::new(r#"^#define\s+([a-zA-Z0-9_]*XK_[A-Za-z0-9_]+)\s+(.*)"#)?;
+-    let evdevk = Regex::new(r#"_EVDEVK\(0x(.*)\)"#)?;
+-    let hex_matcher = Regex::new(r#"0x([0-9a-fA-F]+)"#)?;
+-
+-    // open the file and process the lines
+-    let mut data = files
+-        .iter()
+-        .map(|fname| prefix.join(fname))
+-        .inspect(|path| tracing::info!("Opening {:?}", path))
+-        .map(fs::File::open)
+-        .filter_map(|res| match res {
+-            Ok(f) => Some(BufReader::new(f)),
+-            Err(e) => {
+-                tracing::error!("Unable to open file: {:?}", e);
+-                None
+-            }
+-        })
+-        .flat_map(|file| file.lines())
+-        .filter_map(|line| match line {
+-            Ok(line) => Some(line),
+-            Err(e) => {
+-                tracing::error!("Unable to read line: {:?}", e);
+-                None
+-            }
+-        })
+-        .filter_map(|line| {
+-            let captures = line_matcher.captures(&line)?;
+-            match (captures.get(1), captures.get(2)) {
+-                (Some(name), Some(value)) => {
+-                    Some((name.as_str().to_string(), value.as_str().to_string()))
+-                }
+-                _ => None,
+-            }
+-        })
+-        .flat_map(|(name, value)| {
+-            // if the value is wrapped in _EVDEVK(*), unwrap it
+-            let (is_evdevk, hex_value) = if let Some(captures) = evdevk.captures(&value) {
+-                (true, captures.get(1))
+-            } else {
+-                (
+-                    false,
+-                    hex_matcher.captures(&value).and_then(|caps| caps.get(1)),
+-                )
+-            };
+-
+-            if let Some(hex_value) = hex_value {
+-                let hex_value = hex_value.as_str();
+-
+-                // compute the value of the keysym
+-                let mut hex_value = u64::from_str_radix(hex_value, 16).ok()?;
+-                if is_evdevk {
+-                    hex_value += 0x10081000;
+-                }
+-
+-                // there is a duplicate symbol somewhere in here
+-                if name.contains("Ydiaeresis") && hex_value == 0x100000ee {
+-                    return None;
+-                }
+-
+-                // split apart the symbol at the end
+-                let mut parts = name.split("XK_");
+-                let prefix = parts.next().unwrap();
+-                let symbol = parts.next().unwrap();
+-
+-                let needs_underscore = symbol.starts_with(|c: char| c.is_ascii_digit());
+-
+-                let keysym_name = format!(
+-                    "{}{}{}",
+-                    heck::AsShoutySnakeCase(prefix),
+-                    if prefix.is_empty() && !needs_underscore {
+-                        ""
+-                    } else {
+-                        "_"
+-                    },
+-                    &symbol
+-                );
+-
+-                let keysym_str = format!("{}{}", prefix, &symbol);
+-
+-                return Some((hex_value, keysym_str, keysym_name));
+-            }
++    // #define XKB_KEY_{some key name} {some hexadecimal key code}
++    let line_matcher = Regex::new(r#"^#define\s+XKB_KEY_(\w+)\s+0x([0-9a-fA-F]+)\b"#)?;
++
++    let mut data = Vec::new();
++    for line in infile.lines() {
++        let line = line?;
++        if let Some(captures) = line_matcher.captures(&line) {
++            let value = u32::from_str_radix(&captures[2], 16)?;
++            data.push((value, captures[1].to_string()));
++        }
++    }
++
++    // the canonical name of a keysym is the first name defined for it
++    let mut canonical_names = BTreeMap::new();
++    for (value, name) in &data {
++        canonical_names.entry(*value).or_insert(name.as_str());
++    }
++
++    const MIN_UNICODE_KEYSYM: u32 = 0x01000100;
++    const MAX_UNICODE_KEYSYM: u32 = 0x0110ffff;
++    const MAX_UNICODE_NAME: &str = "U10FFFF";
++    const MAX_KEYSYM_NAME: &str = "0x1fffffff";
++
++    let keysym_min = *canonical_names.keys().next().expect("no keysyms found");
++    let keysym_max = *canonical_names.keys().next_back().unwrap();
++    let longest_canonical_name = canonical_names
++        .values()
++        .chain(&[MAX_UNICODE_NAME, MAX_KEYSYM_NAME])
++        .map(|name| name.len())
++        .max()
++        .unwrap();
+
+-            None
+-        })
+-        .collect::<Vec<_>>();
++    writeln!(
++        outfile,
++        "
++pub const XKB_KEYSYM_MIN_ASSIGNED: u32 = {:#x};
++pub const XKB_KEYSYM_MAX_ASSIGNED: u32 = {:#x};
++pub const XKB_KEYSYM_MIN_EXPLICIT: u32 = {:#x};
++pub const XKB_KEYSYM_MAX_EXPLICIT: u32 = {:#x};
++pub const XKB_KEYSYM_COUNT_EXPLICIT: usize = {};
++pub const XKB_KEYSYM_NAME_MAX_SIZE: usize = {};",
++        keysym_min.min(MIN_UNICODE_KEYSYM),
++        keysym_max.max(MAX_UNICODE_KEYSYM),
++        keysym_min,
++        keysym_max,
++        canonical_names.len(),
++        // Extra byte for terminating NULL, as in libxkbcommon
++        longest_canonical_name + 1,
++    )?;
+
+     let mut name_to_keysym_icase = data.clone();
+     name_to_keysym_icase.sort_by(|a, b| {
+@@ -199,25 +147,24 @@ use xkeysym::Keysym;
+         }
+     });
+
+-    // sort data by hex value
+-    // TODO: ensure this sorts by raw keysym ascending
+-    data.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
++    // sort data by keysym value; the sort is stable, so names of the
++    // same keysym keep the header order and the canonical name is first
++    data.sort_by_key(|&(value, _)| value);
+
+     // The phf_map
+     let mut keysym_dump = format!(
+         "
+ use phf::phf_ordered_map;
+ #[allow(unreachable_patterns)]
+-pub(crate) static KEYSYM_TO_NAME: [(Keysym, &str); {}] = [
+-        (xkeysym::NO_SYMBOL, \"NoSymbol\"),\n",
+-        data.len() + 1
++pub(crate) static KEYSYM_TO_NAME: [(Keysym, &str); {}] = [\n",
++        data.len()
+     );
+-    data.iter().for_each(|(_, keysym_str, keysym_name)| {
++    data.iter().for_each(|(value, name)| {
+         // Write a match entry for it.
+         writeln!(
+             keysym_dump,
+-            "        (Keysym::{}, \"{}\"),",
+-            &keysym_name, &keysym_str
++            "        (Keysym::new({:#x}), \"{}\"),",
++            value, name
+         )
+         .unwrap();
+     });
+@@ -229,21 +176,18 @@ pub(crate) static KEYSYM_TO_NAME: [(Keysym, &str); {}] = [
+
+     let mut name_to_keysym = "
+ #[allow(unreachable_patterns)]
+-pub(crate) static NAME_TO_KEYSYM: phf::OrderedMap<&'static str, Keysym> = phf_ordered_map! {
+-        \"NoSymbol\" => Keysym::NoSymbol,\n"
++pub(crate) static NAME_TO_KEYSYM: phf::OrderedMap<&'static str, Keysym> = phf_ordered_map! {\n"
+         .to_string();
+
+-    name_to_keysym_icase
+-        .iter()
+-        .for_each(|(_, keysym_str, keysym_name)| {
+-            // Write a match entry for it.
+-            writeln!(
+-                name_to_keysym,
+-                "        \"{}\" => Keysym::{},",
+-                &keysym_str, &keysym_name
+-            )
+-            .unwrap();
+-        });
++    name_to_keysym_icase.iter().for_each(|(value, name)| {
++        // Write a match entry for it.
++        writeln!(
++            name_to_keysym,
++            "        \"{}\" => Keysym::new({:#x}),",
++            name, value
++        )
++        .unwrap();
++    });
+     // Write out the keysym dump.
+     name_to_keysym.push_str(
+         "

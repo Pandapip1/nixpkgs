@@ -1,5 +1,6 @@
 {
   lib,
+  buildPackages,
   fetchFromGitHub,
   rustPlatform,
   alsa-lib,
@@ -18,6 +19,30 @@
   nix-update-script,
 }:
 
+let
+  keysymGenerator = buildPackages.rustPlatform.buildRustPackage (finalAttrs: {
+    pname = "xkbcommon-rs-keysym-generator";
+    version = "0.1.2";
+
+    src = fetchFromGitHub {
+      owner = "wysiwys";
+      repo = "xkbcommon-rs";
+      tag = "xkbcommon-rs-${finalAttrs.version}";
+      hash = "sha256-KA4UHlGHtNDA44VwhcXtq8PLjceymxqWFmMQiYlrMuY=";
+    };
+
+    cargoPatches = [ ./xkbcommon-rs-keysym-generator.patch ];
+    cargoHash = "sha256-n6hBLp7q8q6BeYnJDxWhUQkcElPIT7E0s6336Krpszs=";
+
+    cargoBuildFlags = [
+      "-p"
+      "keysym-generator"
+    ];
+    cargoTestFlags = finalAttrs.cargoBuildFlags;
+
+    meta.mainProgram = "keysym-generator";
+  });
+in
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "stardust-xr-server";
   version = "0.52.0";
@@ -43,6 +68,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   postPatch = ''
     patch -p1 -d "$cargoDepsCopy"/source-registry-*/xkbcommon-rs-[0-9]* < ${./xkbcommon-rs-default-config-root.patch}
+    patch -p1 -d "$cargoDepsCopy"/source-registry-*/xkbcommon-rs-[0-9]* < ${./xkbcommon-rs-generated-keysym-bounds.patch}
+    ${lib.getExe keysymGenerator} ${lib.getDev libxkbcommon}/include/xkbcommon/xkbcommon-keysyms.h \
+      "$cargoDepsCopy"/source-registry-*/xkbcommon-rs-[0-9]*/src/keysyms_generated_phf.rs
     patch -p1 -d "$cargoDepsCopy"/source-registry-*/input-event-codes-[0-9]* < ${./input-event-codes-portable.patch}
     patch -p1 -d "$cargoDepsCopy"/source-git-*/bevy-dmabuf-[0-9]* < ${./bevy-dmabuf-instance-version.patch}
     patch -p1 -d "$cargoDepsCopy"/source-git-*/bevy-dmabuf-[0-9]* < ${./bevy-dmabuf-foreign-acquire.patch}
