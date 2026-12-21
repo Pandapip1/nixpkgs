@@ -1,0 +1,109 @@
+core: validate both requested and applied surface dimensions
+
+A minimized surface can force a zero extent, violating
+VUID-VkSwapchainCreateInfoKHR-imageExtent-01689. A minimum surface
+extent can also exceed the device texture limit. Check both sizes
+before using the configuration to create a swapchain.
+
+Fork commit: https://github.com/Pandapip1/wgpu/commit/ea5f939cb627bbb923dc6bf4cd6b30048893bbfa
+
+diff --git a/src/device/global.rs b/src/device/global.rs
+index 15ec155eb578c0c0c656d39dc712715a732a9f65..bc3d170726410aec01909a1ff73d1735ed3715f8 100644
+--- a/src/device/global.rs
++++ b/src/device/global.rs
+@@ -2175,19 +2175,26 @@ fn validate_surface_configuration(
+
+     let width = config.extent.width;
+     let height = config.extent.height;
+-
+-    if width > max_texture_dimension_2d || height > max_texture_dimension_2d {
+-        return Err(E::TooLarge {
+-            width,
+-            height,
+-            max_texture_dimension_2d,
+-        });
+-    }
+-
+     let min_extent = caps.extents.start();
+     let max_extent = caps.extents.end();
+-    config.extent.width = width.clamp(min_extent.width, max_extent.width);
+-    config.extent.height = height.clamp(min_extent.height, max_extent.height);
++    let applied_width = width.clamp(min_extent.width, max_extent.width);
++    let applied_height = height.clamp(min_extent.height, max_extent.height);
++
++    for (width, height) in [(width, height), (applied_width, applied_height)] {
++        if width > max_texture_dimension_2d || height > max_texture_dimension_2d {
++            return Err(E::TooLarge {
++                width,
++                height,
++                max_texture_dimension_2d,
++            });
++        }
++        if width == 0 || height == 0 {
++            return Err(E::ZeroArea);
++        }
++    }
++
++    config.extent.width = applied_width;
++    config.extent.height = applied_height;
+     if config.extent.width != width || config.extent.height != height {
+         api_log!(
+             "Clamping surface extent {width}x{height} to the supported range {:?}. Chose {}x{}",
+@@ -2287,9 +2294,6 @@ fn validate_surface_configuration(
+             available: caps.usage,
+         });
+     }
+-    if width == 0 || height == 0 {
+-        return Err(E::ZeroArea);
+-    }
+     Ok(())
+ }
+
+@@ -2352,4 +2356,47 @@ mod tests {
+         validate_surface_configuration(&mut config, &caps, 8192).unwrap();
+         assert_eq!(config.extent, extent(1280, 720));
+     }
++
++    #[test]
++    fn minimized_surface_cannot_create_a_zero_area_swapchain() {
++        let limit = wgt::Limits::default().max_texture_dimension_2d;
++        let caps = capabilities(extent(0, 0)..=extent(0, 0));
++        let mut config = configuration(1, 1);
++        assert!(matches!(
++            validate_surface_configuration(&mut config, &caps, limit),
++            Err(present::ConfigureSurfaceError::ZeroArea)
++        ));
++    }
++
++    #[test]
++    fn surface_minimum_cannot_exceed_the_texture_limit() {
++        let limit = wgt::Limits::default().max_texture_dimension_2d;
++        let minimum = extent(1, limit + 1);
++        let caps = capabilities(minimum..=minimum);
++        let mut config = configuration(1, 1);
++        assert!(matches!(
++            validate_surface_configuration(&mut config, &caps, limit),
++            Err(present::ConfigureSurfaceError::TooLarge {
++                width,
++                height,
++                max_texture_dimension_2d,
++            }) if width == minimum.width && height == minimum.height && max_texture_dimension_2d == limit
++        ));
++    }
++
++    #[test]
++    fn clamping_does_not_make_an_invalid_request_valid() {
++        let limit = wgt::Limits::default().max_texture_dimension_2d;
++        let caps = capabilities(extent(1, 1)..=extent(limit, limit));
++        let mut empty = configuration(0, 1);
++        let mut large = configuration(limit + 1, 1);
++        assert!(matches!(
++            validate_surface_configuration(&mut empty, &caps, limit),
++            Err(present::ConfigureSurfaceError::ZeroArea)
++        ));
++        assert!(matches!(
++            validate_surface_configuration(&mut large, &caps, limit),
++            Err(present::ConfigureSurfaceError::TooLarge { .. })
++        ));
++    }
+ }
