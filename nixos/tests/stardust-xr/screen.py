@@ -157,17 +157,60 @@ def validation_messages(journal: str) -> tuple[str, ...]:
     return tuple(line for line in journal.splitlines() if VALIDATION_MESSAGE.search(line))
 
 
+def validation_process(machine, unit: str) -> tuple[str, str]:
+    status, output = machine.execute(f"systemctl --user -M alice@.host show -p MainPID -p InvocationID {unit}")
+    if status:
+        raise RuntimeError(f"Cannot identify {unit}: systemctl returned {status}: {output}")
+    properties = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+    pid = properties.get("MainPID", "")
+    invocation = properties.get("InvocationID", "")
+    if (
+        not re.fullmatch(r"[1-9][0-9]*", pid)
+        or not re.fullmatch(r"[0-9a-f]{32}", invocation)
+        or int(invocation, 16) == 0
+    ):
+        raise RuntimeError(f"No live validation process for {unit}: {output.strip()}")
+    status, maps = machine.execute(f"cat /proc/{pid}/maps")
+    if status:
+        raise RuntimeError(f"Cannot read /proc/{pid}/maps for {unit}: cat returned {status}: {maps}")
+    mappings = layer_mappings(maps)
+    if not mappings:
+        raise RuntimeError(f"{VALIDATION_LAYER} is not loaded in {unit} (pid {pid})")
+    print(f"validation layer loaded in {unit} (pid {pid}): {mappings[0].split(maxsplit=5)[-1]}")
+    return pid, invocation
+
+
 def assert_validation_clean(machine, uid: str, *units: str) -> None:
-    for unit in units:
-        pid = machine.succeed(f"systemctl --user -M alice@.host show -p MainPID --value {unit}").strip()
-        mappings = layer_mappings(machine.succeed(f"cat /proc/{pid}/maps"))
-        if not mappings:
-            raise Exception(f"{VALIDATION_LAYER} is not loaded in {unit} (pid {pid})")
-        print(f"validation layer loaded in {unit} (pid {pid}): {mappings[0].split(maxsplit=5)[-1]}")
-    machine.sleep(10)
     failures = []
+
+    def observe() -> dict[str, tuple[str, str]]:
+        result = {}
+        for unit in units:
+            try:
+                result[unit] = validation_process(machine, unit)
+            except RuntimeError as error:
+                failures.append(str(error))
+        return result
+
+    before = observe()
+    machine.sleep(10)
+    after = observe()
     for unit in units:
-        journal = machine.succeed(f"journalctl --no-pager -o cat _UID={uid} _SYSTEMD_USER_UNIT={unit}")
+        journal_command = f"journalctl --no-pager -o cat _UID={uid} _SYSTEMD_USER_UNIT={unit}"
+        if unit in before and unit in after:
+            if before[unit] != after[unit]:
+                failures.append(f"{unit} changed (MainPID, InvocationID) from {before[unit]} to {after[unit]}")
+            else:
+                _, invocation = before[unit]
+                status, current = machine.execute(f"{journal_command} _SYSTEMD_INVOCATION_ID={invocation}")
+                if status:
+                    failures.append(f"Cannot read journal for {unit} invocation {invocation}: journalctl returned {status}: {current}")
+                elif not current.strip():
+                    failures.append(f"No journal entries for {unit} invocation {invocation}, cannot verify Vulkan validation")
+        status, journal = machine.execute(journal_command)
+        if status:
+            failures.append(f"Cannot read journal for {unit}: journalctl returned {status}: {journal}")
+            continue
         if not journal.strip():
             failures.append(f"No journal entries for {unit}, cannot verify Vulkan validation")
             continue
@@ -175,10 +218,10 @@ def assert_validation_clean(machine, uid: str, *units: str) -> None:
         if messages:
             print(journal)
             failures.append(f"{len(messages)} Vulkan validation messages from {unit}, first: {messages[0]}")
-        else:
-            print(f"no Vulkan validation messages from {unit}")
     if failures:
         raise Exception("; ".join(failures))
+    for unit in units:
+        print(f"no Vulkan validation messages from {unit}")
 
 
 CHECKER_SPREAD = 16
