@@ -60,7 +60,13 @@ rustPlatform.buildRustPackage (finalAttrs: {
     hash = "sha256-tQOjYiUDXvZdDV+7DcdLLGMIDTVy975Bo9Zf5aPyYKc=";
   };
 
-  cargoPatches = [ ./drop-qoi-feature.patch ];
+  cargoPatches = [
+    ./drop-qoi-feature.patch
+    (fetchpatch2 {
+      url = "https://github.com/Pandapip1/stardust-xr-server/commit/7523328bf0cd863d3a62fd2a51fa458f1f62234f.patch";
+      hash = "sha256-2KPRSzoTmBtFGmsCWsxoHUcm1N32ngpGHSsg1GgxU6I=";
+    })
+  ];
 
   patches = [
     ./software-drm-sync-node.patch
@@ -70,7 +76,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     ./oit-lines-no-colour-writes.patch
   ];
 
-  cargoHash = "sha256-wWGgZpCGrac0oc04aHigAC29L0cVdjP6Ud0udnbJ4Js=";
+  cargoHash = "sha256-Gal3w90SX+cQUeK79gIdO5iM9SHm+Lz5JsPKPjQ6lmE=";
 
   postPatch = ''
     patch -p1 -d "$cargoDepsCopy"/source-registry-*/xkbcommon-rs-[0-9]* < ${./xkbcommon-rs-default-config-root.patch}

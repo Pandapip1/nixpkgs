@@ -1,6 +1,7 @@
 {
   lib,
   fetchFromGitHub,
+  fetchpatch2,
   rustPlatform,
   libxcb,
   vulkan-loader,
@@ -19,6 +20,13 @@ rustPlatform.buildRustPackage (finalAttrs: {
     hash = "sha256-IIvzBYuT9N8fs9NghmpO0rMpif0KIpHTekHJ5csLMF0=";
   };
 
+  cargoPatches = [
+    (fetchpatch2 {
+      url = "https://github.com/Pandapip1/wayland-service/commit/201028577d534a4c980f17969d1ebe49fbc4287d.patch";
+      hash = "sha256-U7hO3AOdCGaUYQ5CS0kAsuGZlAaKsdZsjVL7/frpu8A=";
+    })
+  ];
+
   patches = [
     ./allow-toplevel-without-seat.patch
     ./software-drm-sync-node.patch
@@ -26,7 +34,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     ./keymap-store-diagnostics.patch
   ];
 
-  cargoHash = "sha256-pTf007HTBV3rGgUNaREus3WgmGefrypWkR/Ua3zUTSg=";
+  cargoHash = "sha256-WKl3MPtJiYPnAufnTE+8hW0DFE9tRGLKM86J9fP22Rc=";
 
   postPatch = ''
     patch -p1 -d "$cargoDepsCopy"/source-git-*/vulkano-[0-9]* < ${./vulkano-drm-modifier-chain.patch}

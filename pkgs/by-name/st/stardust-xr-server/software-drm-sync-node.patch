@@ -6,7 +6,7 @@ use the adapter's node, then the first /dev/dri/renderD* device.
 
 --- a/src/core/vulkano_data.rs
 +++ b/src/core/vulkano_data.rs
-@@ -1,4 +1,7 @@
+@@ -3,4 +3,7 @@
 -use std::sync::{Arc, OnceLock};
 +use std::{
 +	os::unix::fs::{FileTypeExt, MetadataExt},
@@ -15,7 +15,7 @@ use the adapter's node, then the first /dev/dri/renderD* device.
  
  use bevy::{
  	app::Plugin,
-@@ -35,16 +38,42 @@
+@@ -37,16 +40,42 @@
  }
  impl VulkanoContext {
  	pub fn get_drm_render_node_id(&self) -> Option<u64> {
