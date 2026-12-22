@@ -6,26 +6,28 @@
   stardust-xr-atmosphere,
   nixosTests,
   nix-update-script,
+  just,
 }:
 
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "stardust-xr-atmosphere";
-  version = "0.52.0";
+  version = "0.53.0";
 
   src = fetchFromGitHub {
     owner = "stardustxr";
     repo = "atmosphere";
     tag = finalAttrs.version;
-    hash = "sha256-A0rGFN0Uen4d1vPNKnbWsK/zsSN2HUN81p7cuEbHQQs=";
+    hash = "sha256-polJtH5HHoTlE6IinXJyIUOXrj7IUp50bYkisgBk8m0=";
   };
 
   patches = [ ./create-environment-dir.patch ];
 
-  cargoHash = "sha256-31OtWRIMG2yY20v/m1LnJJINH1k1Q6vTnlolMCFS/sY=";
+  cargoHash = "sha256-In55oip7vV0yHY3SL+WQquOns4nGthrJlQRRS+SFfhw=";
+
+  nativeBuildInputs = [ just ];
 
   postInstall = ''
-    mkdir -p "$out/share"
-    cp -r data/xr_environments "$out/share/"
+    APPID=org.stardustxr.Atmosphere INSTALL_DIR="$out/share" just data/install
   '';
 
   __structuredAttrs = true;

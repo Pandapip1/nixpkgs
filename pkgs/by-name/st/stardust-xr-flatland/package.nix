@@ -4,22 +4,29 @@
   rustPlatform,
   nixosTests,
   nix-update-script,
+  just,
 }:
 
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "stardust-xr-flatland";
-  version = "0.52.0";
+  version = "0.53.0";
 
   src = fetchFromGitHub {
     owner = "stardustxr";
     repo = "flatland";
     tag = finalAttrs.version;
-    hash = "sha256-vr0rAHyykVmKg6a7D2PGaQAu8FmgI2lgpmaFEwpvpxg=";
+    hash = "sha256-JcH/QUD5dMWlAYIGT48W1Hdk3jh4r0CkJSwsMoBDbE0=";
   };
 
-  env.STARDUST_RES_PREFIXES = "${finalAttrs.src}/data";
+  env.STARDUST_RES_PREFIXES = "${placeholder "out"}/share";
 
-  cargoHash = "sha256-iNvDxgRjvyql76064MQtTDxXiG6rlqBpCVkQB2nqUQU=";
+  cargoHash = "sha256-I3a0ukTq1QiYYjS+QTNsCQf2Ver2BD8L9zIylkjOAuY=";
+
+  nativeBuildInputs = [ just ];
+
+  postInstall = ''
+    APPID=org.stardustxr.Flatland INSTALL_DIR="$out/share" just data/install
+  '';
 
   __structuredAttrs = true;
 
