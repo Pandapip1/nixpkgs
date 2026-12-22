@@ -1,0 +1,146 @@
+Process active filters on keys without a layout and treat missing actions as NoAction.
+The published crate excludes the regression tests.
+
+Fork commit: https://github.com/Pandapip1/xkbcommon-rs/commit/0726a80a559183943f6da5dcfca8e8cb8084699c
+
+diff --git a/src/state.rs b/src/state.rs
+index 118bf4c..065a36c 100644
+--- a/src/state.rs
++++ b/src/state.rs
+@@ -191,9 +191,8 @@ impl Filter {
+     fn apply_filter(
+         &mut self,
+         key: &Key,
+-        layout: LayoutIndex,
+-        level: LevelIndex,
+         direction: KeyDirection,
++        keymap: &Keymap,
+         inner_state: &mut InnerState,
+     ) -> Result<FilterResult, InternalStateError> {
+         use FilterFunc::*;
+@@ -203,7 +202,7 @@ impl Filter {
+             .ok_or(InternalStateError::CannotApplyNullFilter)?
+         {
+             ModSet => self.mod_set_func(key, direction, inner_state),
+-            ModLatch => self.mod_latch_func(key, layout, level, direction, inner_state),
++            ModLatch => self.mod_latch_func(key, direction, keymap, inner_state),
+
+             ModLock => self.mod_lock_func(key, direction, inner_state),
+
+@@ -452,11 +451,13 @@ impl Key {
+ }
+
+ impl Key {
+-    fn get_action(&self, layout: LayoutIndex, level: LevelIndex) -> Option<&Action> {
+-        let action = &self.groups.get(layout)?.levels.get(level)?.action;
+-
+-        // TODO: return None if ActionType::None?
+-        Some(action)
++    fn get_action(&self, keymap: &Keymap, inner_state: &InnerState) -> &Action {
++        self.get_layout(inner_state)
++            .and_then(|layout| {
++                let level = self.get_level(layout, keymap, inner_state)?;
++                self.groups.get(layout)?.levels.get(level)
++            })
++            .map_or(&Action::None, |level| &level.action)
+     }
+ }
+
+@@ -762,20 +763,10 @@ impl Filter {
+     fn mod_latch_func(
+         &mut self,
+         key: &Key,
+-        layout: LayoutIndex,
+-        level: LevelIndex,
+         direction: KeyDirection,
++        keymap: &Keymap,
+         inner_state: &mut InnerState,
+     ) -> Result<FilterResult, InternalStateError> {
+-        // TODO: how to handle Some(Action::None) here?
+-        let action = key
+-            .groups
+-            .get(layout)
+-            .expect("Invalid layout")
+-            .levels
+-            .get(level)
+-            .map(|l| &l.action);
+-
+         use FilterResult::*;
+         let mut latch: LatchState = match &self._priv {
+             FilterData::Latch(latch) => latch.clone(),
+@@ -787,8 +778,8 @@ impl Filter {
+             // single latched keypress, then either break the latch
+             // if any random key is pressed, or promote it to a lock
+             // or plain base set if it's the same modifier.
+-            match action {
+-                Some(Action::Mods(mod_action))
++            match key.get_action(keymap, inner_state) {
++                Action::Mods(mod_action)
+                     if mod_action.action_type == ActionType::ModLatch
+                         && mod_action.flags == self.mod_action()?.flags
+                         && mod_action.mods.mask == self.mod_action()?.mods.mask =>
+@@ -812,7 +803,7 @@ impl Filter {
+
+                     return Ok(Consume);
+                 }
+-                Some(a) if a.breaks_latch() => {
++                a if a.breaks_latch() => {
+                     // TODO: enum variant is not guaranteed...
+
+                     // "XXX: this may be totally broken,
+@@ -883,35 +874,17 @@ impl Filters {
+         keymap: &Keymap,
+         inner_state: &mut InnerState,
+     ) -> Result<(), InternalStateError> {
+-        // First run through all the currently active filters
+-        // and see if any of them have consumed this event.
+-
+-        let layout = key
+-            .get_layout(inner_state)
+-            .expect("Key has no valid layout");
+-        let level = key
+-            .get_level(layout, keymap, inner_state)
+-            .expect("Key has no valid level");
+-
+-        // apply all the filters and see if any were consumed
+-        let consumed = self
+-            .filters
+-            .iter_mut()
+-            // Skip none filters
+-            .filter(|f| f.func.is_some())
+-            .map(|f| f.apply_filter(key, layout, level, direction, inner_state))
+-            .collect::<Result<Vec<FilterResult>, InternalStateError>>()?
+-            .into_iter()
+-            .any(|ret| ret == FilterResult::Consume);
++        let mut consumed = false;
++        for filter in self.filters.iter_mut().filter(|f| f.func.is_some()) {
++            consumed |= filter.apply_filter(key, direction, keymap, inner_state)?
++                == FilterResult::Consume;
++        }
+
+         if consumed || direction == KeyDirection::Up {
+             return Ok(());
+         }
+
+-        let action = match key.get_action(layout, level) {
+-            Some(action) => action.clone(),
+-            None => return Ok(()),
+-        };
++        let action = key.get_action(keymap, inner_state);
+
+         // It's possible for the keymap to set action.type explicitly,
+         // like so:
+@@ -922,11 +895,11 @@ impl Filters {
+         //      ```
+         //We don't handle those
+
+-        if action.action_type() >= ActionType::Private {
++        if action == &Action::None || action.action_type() >= ActionType::Private {
+             return Ok(());
+         }
+
+-        let filter_idx = match self.add_or_modify_filter(action, key.keycode.raw())? {
++        let filter_idx = match self.add_or_modify_filter(action.clone(), key.keycode.raw())? {
+             Some(idx) => idx,
+             None => return Ok(()),
+         }; // skip invalid action
