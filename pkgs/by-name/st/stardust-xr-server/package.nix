@@ -42,6 +42,11 @@ let
 
     meta.mainProgram = "keysym-generator";
   });
+
+  normalizeReleaseVersion = version: ''
+    substituteInPlace Cargo.toml Cargo.lock \
+      --replace-fail 'version = "0.53.0-rc.2"' 'version = "${version}"'
+  '';
 in
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "stardust-xr-server";
@@ -51,14 +56,18 @@ rustPlatform.buildRustPackage (finalAttrs: {
     owner = "stardustxr";
     repo = "server";
     tag = finalAttrs.version;
-    hash = lib.fakeHash;
+    hash = "sha256-bfJUN7AXcH5n3VGwAeMOJFyjv2LyoWS24esFB4gqG1c=";
   };
 
-  cargoHash = lib.fakeHash;
+  cargoHash = "sha256-V1w3FvOIY7O1r9KnsvMBe9WrOk22MEDIt4Vfo5Y3ORM=";
+  depsExtraArgs.postPatch = normalizeReleaseVersion finalAttrs.version;
 
-  postPatch = ''
-    substituteInPlace Cargo.toml Cargo.lock \
-      --replace-fail 'version = "0.53.0-rc.2"' 'version = "${finalAttrs.version}"'
+  patches = [
+    ./software-drm-sync-node.patch
+    ./add-camera-plugins-once.patch
+  ];
+
+  postPatch = normalizeReleaseVersion finalAttrs.version + ''
     patch -p1 -d "$cargoDepsCopy"/source-registry-*/xkbcommon-rs-[0-9]* < ${./xkbcommon-rs-default-config-root.patch}
     patch -p1 -d "$cargoDepsCopy"/source-registry-*/xkbcommon-rs-[0-9]* < ${./xkbcommon-rs-generated-keysym-bounds.patch}
     patch -p1 -d "$cargoDepsCopy"/source-registry-*/xkbcommon-rs-[0-9]* < ${./xkbcommon-rs-empty-key-actions.patch}
