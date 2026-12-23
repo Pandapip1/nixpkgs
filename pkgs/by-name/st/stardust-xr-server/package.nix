@@ -45,28 +45,20 @@ let
 in
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "stardust-xr-server";
-  version = "0.52.0";
+  version = "0.53.0";
 
   src = fetchFromGitHub {
     owner = "stardustxr";
     repo = "server";
     tag = finalAttrs.version;
-    hash = "sha256-tQOjYiUDXvZdDV+7DcdLLGMIDTVy975Bo9Zf5aPyYKc=";
+    hash = lib.fakeHash;
   };
 
-  cargoPatches = [ ./drop-qoi-feature.patch ];
-
-  patches = [
-    ./software-drm-sync-node.patch
-    ./skip-empty-text.patch
-    ./add-camera-plugins-once.patch
-    ./dbus-name-after-objects.patch
-    ./oit-lines-no-colour-writes.patch
-  ];
-
-  cargoHash = "sha256-wWGgZpCGrac0oc04aHigAC29L0cVdjP6Ud0udnbJ4Js=";
+  cargoHash = lib.fakeHash;
 
   postPatch = ''
+    substituteInPlace Cargo.toml Cargo.lock \
+      --replace-fail 'version = "0.53.0-rc.2"' 'version = "${finalAttrs.version}"'
     patch -p1 -d "$cargoDepsCopy"/source-registry-*/xkbcommon-rs-[0-9]* < ${./xkbcommon-rs-default-config-root.patch}
     patch -p1 -d "$cargoDepsCopy"/source-registry-*/xkbcommon-rs-[0-9]* < ${./xkbcommon-rs-generated-keysym-bounds.patch}
     patch -p1 -d "$cargoDepsCopy"/source-registry-*/xkbcommon-rs-[0-9]* < ${./xkbcommon-rs-empty-key-actions.patch}
