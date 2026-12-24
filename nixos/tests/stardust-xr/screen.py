@@ -1,13 +1,16 @@
 import colorsys
+import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 from functools import lru_cache, reduce
 from itertools import groupby
 from pathlib import Path
 
 from PIL import Image
+from vulkan import VK_DRIVER_ID_MESA_LLVMPIPE, VK_PHYSICAL_DEVICE_TYPE_CPU
 
 class Bar(Enum):
 
@@ -157,6 +160,77 @@ def validation_messages(journal: str) -> tuple[str, ...]:
     return tuple(line for line in journal.splitlines() if VALIDATION_MESSAGE.search(line))
 
 
+def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"Duplicate JSON field {key!r}")
+        fields[key] = value
+    return fields
+
+
+def finite_json_number(value: str) -> Decimal:
+    try:
+        number = Decimal(value)
+    except InvalidOperation as error:
+        raise ValueError(f"Invalid JSON number {value}") from error
+    if not number.is_finite():
+        raise ValueError(f"Non-finite JSON number {value}")
+    return number
+
+
+def strict_json(text: str) -> object:
+    return json.loads(
+        text,
+        object_pairs_hook=unique_fields,
+        parse_float=finite_json_number,
+        parse_constant=finite_json_number,
+    )
+
+
+def journal_message(line: str) -> str:
+    entry = strict_json(line)
+    if not isinstance(entry, dict):
+        raise ValueError("Expected a JSON journal entry")
+    message = entry.get("MESSAGE")
+    if isinstance(message, str):
+        return message
+    if isinstance(message, list) and all(type(byte) is int for byte in message):
+        return bytes(message).decode("utf-8")
+    raise ValueError("Expected a journal MESSAGE string or byte array")
+
+
+def selected_vulkan_device(journal: str) -> str:
+    records = []
+    for line in journal.split("\n"):
+        if not line:
+            continue
+        message = journal_message(line)
+        try:
+            record = strict_json(message)
+        except json.JSONDecodeError:
+            if message.lstrip().startswith("{") or "vulkan_device_selected" in message:
+                raise ValueError(f"Malformed Vulkan device record: {message}")
+            continue
+        if isinstance(record, dict) and record.get("event") == "vulkan_device_selected":
+            records.append(record)
+    if len(records) != 1:
+        raise ValueError(f"Expected one vulkan_device_selected record, found {len(records)}")
+    record = records[0]
+    name = record.get("deviceName")
+    if (
+        type(record.get("driverID")) is not int
+        or record["driverID"] != VK_DRIVER_ID_MESA_LLVMPIPE
+        or record.get("driverName") != "llvmpipe"
+        or type(record.get("deviceType")) is not int
+        or record["deviceType"] != VK_PHYSICAL_DEVICE_TYPE_CPU
+        or not isinstance(name, str)
+        or not name.strip()
+    ):
+        raise ValueError(f"Expected a Mesa llvmpipe CPU device, got {record}")
+    return name
+
+
 def validation_process(machine, unit: str) -> tuple[str, str]:
     status, output = machine.execute(f"systemctl --user -M alice@.host show -p MainPID -p InvocationID {unit}")
     if status:
@@ -194,20 +268,25 @@ def assert_validation_clean(machine, uid: str, *units: str) -> None:
 
     before = observe()
     machine.sleep(10)
-    after = observe()
     for unit in units:
-        journal_command = f"journalctl --no-pager -o cat _UID={uid} _SYSTEMD_USER_UNIT={unit}"
-        if unit in before and unit in after:
-            if before[unit] != after[unit]:
-                failures.append(f"{unit} changed (MainPID, InvocationID) from {before[unit]} to {after[unit]}")
+        unit_filter = f"_UID={uid} _SYSTEMD_USER_UNIT={unit}"
+        if unit in before:
+            pid, invocation = before[unit]
+            status, current = machine.execute(
+                f"journalctl --no-pager --all -o json --output-fields=MESSAGE {unit_filter} "
+                f"_SYSTEMD_INVOCATION_ID={invocation} _PID={pid}"
+            )
+            if status:
+                failures.append(f"Cannot read journal for {unit} invocation {invocation}: journalctl returned {status}: {current}")
+            elif not current.strip():
+                failures.append(f"No journal entries for {unit} invocation {invocation}, cannot verify Vulkan validation")
             else:
-                _, invocation = before[unit]
-                status, current = machine.execute(f"{journal_command} _SYSTEMD_INVOCATION_ID={invocation}")
-                if status:
-                    failures.append(f"Cannot read journal for {unit} invocation {invocation}: journalctl returned {status}: {current}")
-                elif not current.strip():
-                    failures.append(f"No journal entries for {unit} invocation {invocation}, cannot verify Vulkan validation")
-        status, journal = machine.execute(journal_command)
+                try:
+                    device = selected_vulkan_device(current)
+                    print(f"{unit} (pid {pid}) selected Mesa llvmpipe CPU device {device!r}")
+                except ValueError as error:
+                    failures.append(f"{unit} invocation {invocation} (pid {pid}): {error}")
+        status, journal = machine.execute(f"journalctl --no-pager -o cat {unit_filter}")
         if status:
             failures.append(f"Cannot read journal for {unit}: journalctl returned {status}: {journal}")
             continue
@@ -218,6 +297,10 @@ def assert_validation_clean(machine, uid: str, *units: str) -> None:
         if messages:
             print(journal)
             failures.append(f"{len(messages)} Vulkan validation messages from {unit}, first: {messages[0]}")
+    after = observe()
+    for unit in units:
+        if unit in before and unit in after and before[unit] != after[unit]:
+            failures.append(f"{unit} changed (MainPID, InvocationID) from {before[unit]} to {after[unit]}")
     if failures:
         raise Exception("; ".join(failures))
     for unit in units:

@@ -18,7 +18,10 @@
       };
     };
 
-  extraPythonPackages = p: [ p.pillow ];
+  extraPythonPackages = p: [
+    p.pillow
+    p.vulkan
+  ];
 
   testScript =
     { nodes, ... }:
