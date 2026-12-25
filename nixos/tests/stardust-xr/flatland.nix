@@ -40,6 +40,8 @@
       machine.succeed("systemctl --user -M alice@.host start test-wayland-app.service")
 
       with subtest("Flatland shows a Wayland client that never binds wl_seat"):
+          validation_processes = capture_validation_processes(machine, SERVER, WAYLAND_SERVICE)
+
           def colorbar_shown(_: bool) -> bool:
               machine.screenshot("screen")
               return colorbar_visible(Path(machine.out_dir) / "screen.png")
@@ -47,6 +49,6 @@
           retry(colorbar_shown, timeout=timedelta(minutes=3))
 
       with subtest("The server and the Wayland service run the Vulkan validation layer without any validation message"):
-          assert_validation_clean(machine, "${uid}", SERVER, WAYLAND_SERVICE)
+          assert_validation_clean(machine, "${uid}", validation_processes)
     '';
 }

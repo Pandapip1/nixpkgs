@@ -120,6 +120,8 @@
       user("start test-wev.service")
 
       with subtest("Flatland shows the key-logging Wayland client"):
+          validation_processes = capture_validation_processes(machine, SERVER, WAYLAND_SERVICE)
+
           def checker_shown(_: bool) -> bool:
               machine.screenshot("screen")
               return checker_visible(Path(machine.out_dir) / "screen.png")
@@ -152,6 +154,6 @@
           retry(keys_typed, timeout=timedelta(minutes=3))
 
       with subtest("The server and the Wayland service run the Vulkan validation layer without any validation message"):
-          assert_validation_clean(machine, "${uid}", SERVER, WAYLAND_SERVICE)
+          assert_validation_clean(machine, "${uid}", validation_processes)
     '';
 }

@@ -44,6 +44,7 @@
 
       with subtest("Atmosphere shows the grid environment"):
           machine.wait_for_unit("stardust-xr-atmosphere.service", "alice")
+          validation_processes = capture_validation_processes(machine, SERVER)
 
           def environment_shown(_: bool) -> bool:
               machine.screenshot("screen")
@@ -53,6 +54,6 @@
           machine.wait_for_unit("stardust-xr-atmosphere.service", "alice")
 
       with subtest("The server runs the Vulkan validation layer without any validation message"):
-          assert_validation_clean(machine, "${uid}", SERVER)
+          assert_validation_clean(machine, "${uid}", validation_processes)
     '';
 }

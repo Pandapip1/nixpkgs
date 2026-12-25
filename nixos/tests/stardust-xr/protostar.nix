@@ -59,6 +59,7 @@
               "su - alice -c 'DISPLAY=:0 xdotool mousemove 512 386 sleep 2 mousedown 3 sleep 2 "
               f"{steps} sleep 2 mouseup 3'"
           )
+          validation_processes = capture_validation_processes(machine, SERVER, WAYLAND_SERVICE)
 
           def colorbar_shown(_: bool) -> bool:
               machine.screenshot("screen")
@@ -67,6 +68,6 @@
           retry(colorbar_shown, timeout=timedelta(minutes=3))
 
       with subtest("The server and the Wayland service run the Vulkan validation layer without any validation message"):
-          assert_validation_clean(machine, "${uid}", SERVER, WAYLAND_SERVICE)
+          assert_validation_clean(machine, "${uid}", validation_processes)
     '';
 }

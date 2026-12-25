@@ -254,56 +254,57 @@ def validation_process(machine, unit: str) -> tuple[str, str]:
     return pid, invocation
 
 
-def assert_validation_clean(machine, uid: str, *units: str) -> None:
+def capture_validation_processes(machine, *units: str) -> dict[str, tuple[str, str]]:
+    processes = {}
     failures = []
-
-    def observe() -> dict[str, tuple[str, str]]:
-        result = {}
-        for unit in units:
-            try:
-                result[unit] = validation_process(machine, unit)
-            except RuntimeError as error:
-                failures.append(str(error))
-        return result
-
-    before = observe()
-    machine.sleep(10)
     for unit in units:
+        try:
+            processes[unit] = validation_process(machine, unit)
+        except RuntimeError as error:
+            failures.append(str(error))
+    if failures:
+        raise Exception("; ".join(failures))
+    return processes
+
+
+def assert_validation_clean(machine, uid: str, processes: dict[str, tuple[str, str]]) -> None:
+    failures = []
+    for unit, process in processes.items():
+        pid, invocation = process
+        try:
+            current = validation_process(machine, unit)
+            if current != process:
+                failures.append(f"{unit} changed (MainPID, InvocationID) from {process} to {current}")
+        except RuntimeError as error:
+            failures.append(str(error))
+
         unit_filter = f"_UID={uid} _SYSTEMD_USER_UNIT={unit}"
-        if unit in before:
-            pid, invocation = before[unit]
-            status, current = machine.execute(
-                f"journalctl --no-pager --all -o json --output-fields=MESSAGE {unit_filter} "
-                f"_SYSTEMD_INVOCATION_ID={invocation} _PID={pid}"
-            )
-            if status:
-                failures.append(f"Cannot read journal for {unit} invocation {invocation}: journalctl returned {status}: {current}")
-            elif not current.strip():
-                failures.append(f"No journal entries for {unit} invocation {invocation}, cannot verify Vulkan validation")
-            else:
-                try:
-                    device = selected_vulkan_device(current)
-                    print(f"{unit} (pid {pid}) selected Mesa llvmpipe CPU device {device!r}")
-                except ValueError as error:
-                    failures.append(f"{unit} invocation {invocation} (pid {pid}): {error}")
-        status, journal = machine.execute(f"journalctl --no-pager -o cat {unit_filter}")
+        process_filter = f"{unit_filter} _SYSTEMD_INVOCATION_ID={invocation} _PID={pid}"
+        status, journal_json = machine.execute(
+            f"journalctl --no-pager --all -o json --output-fields=MESSAGE {process_filter}"
+        )
         if status:
-            failures.append(f"Cannot read journal for {unit}: journalctl returned {status}: {journal}")
-            continue
-        if not journal.strip():
-            failures.append(f"No journal entries for {unit}, cannot verify Vulkan validation")
+            failures.append(f"Cannot read journal for {unit} invocation {invocation}: journalctl returned {status}: {journal_json}")
+        elif not journal_json.strip():
+            failures.append(f"No journal entries for {unit} invocation {invocation}, cannot verify Vulkan validation")
+        else:
+            try:
+                device = selected_vulkan_device(journal_json)
+                print(f"{unit} (pid {pid}) selected Mesa llvmpipe CPU device {device!r}")
+            except ValueError as error:
+                failures.append(f"{unit} invocation {invocation} (pid {pid}): {error}")
+
+        status, journal = machine.execute(f"journalctl --no-pager -o cat {process_filter}")
+        if status:
+            failures.append(f"Cannot read journal for {unit} invocation {invocation}: journalctl returned {status}: {journal}")
             continue
         messages = validation_messages(journal)
         if messages:
             print(journal)
-            failures.append(f"{len(messages)} Vulkan validation messages from {unit}, first: {messages[0]}")
-    after = observe()
-    for unit in units:
-        if unit in before and unit in after and before[unit] != after[unit]:
-            failures.append(f"{unit} changed (MainPID, InvocationID) from {before[unit]} to {after[unit]}")
+            failures.append(f"{len(messages)} Vulkan validation messages from {unit} invocation {invocation}, first: {messages[0]}")
     if failures:
         raise Exception("; ".join(failures))
-    for unit in units:
+    for unit in processes:
         print(f"no Vulkan validation messages from {unit}")
 
 
