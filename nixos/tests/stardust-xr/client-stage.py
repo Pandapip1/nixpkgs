@@ -17,7 +17,6 @@ from pathlib import Path
 REPO = "https://github.com/Pandapip1/nixpkgs.git"
 ROOT = Path.home() / "Projects" / "stardust-xr-client-stage"
 COMMIT = "de8070010d5c278ef4d888f97341c060a9983f5c"
-BRANCH = "stardust-xr-053-clients"
 DEADLINE_SECONDS = 285
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
@@ -207,15 +206,22 @@ def root_outputs(deadline, target, label, paths):
             fail(f"incorrect root: {path}")
 
 
+def checkout_revision(deadline, repository, revision, checkout):
+    deadline.run("git", "init", "--quiet", str(checkout))
+    deadline.run("git", "fetch", "--depth=1", "--no-tags", repository, revision,
+                 cwd=checkout, capture=False)
+    deadline.run("git", "checkout", "--quiet", "--detach", revision, cwd=checkout)
+
+
 def stage_a(deadline, target):
     base = directory(target)
     if base.exists():
         fail(f"stage directory already exists: {base}")
     base.mkdir(parents=True)
     checkout, bundle = base / "checkout", base / "checkout.bundle"
-    deadline.run("git", "clone", "--depth=1", "--branch", BRANCH, REPO, str(checkout), capture=False)
+    checkout_revision(deadline, REPO, COMMIT, checkout)
     temporary = bundle.with_suffix(".tmp")
-    deadline.run("git", "bundle", "create", str(temporary), BRANCH, cwd=checkout, capture=False)
+    deadline.run("git", "bundle", "create", str(temporary), "HEAD", cwd=checkout, capture=False)
     deadline.run("git", "bundle", "verify", str(temporary), cwd=checkout)
     temporary.replace(bundle)
     value = fields(deadline, checkout, bundle, target)
