@@ -58,9 +58,7 @@ in
 rustPlatform.buildRustPackage (
   finalAttrs:
   let
-    sharedReleasePostPatch = normalizeReleaseVersion finalAttrs.version + ''
-      patch -p1 < ${vulkanDeviceDiagnostic}
-    '';
+    sharedReleasePostPatch = normalizeReleaseVersion finalAttrs.version;
 
   in
   {
@@ -75,6 +73,7 @@ rustPlatform.buildRustPackage (
     };
 
     cargoHash = "sha256-V1w3FvOIY7O1r9KnsvMBe9WrOk22MEDIt4Vfo5Y3ORM=";
+    cargoPatches = [ vulkanDeviceDiagnostic ];
     depsExtraArgs.postPatch = sharedReleasePostPatch;
 
     patches = [
