@@ -1,8 +1,12 @@
-Keep shared-memory upload resources alive until Vulkan finishes executing them.
+[WIP] shm: retain uploads until GPU completion
 
+Fork commit: https://github.com/Pandapip1/wayland-service/commit/86d5015b2262d20bfab130c7a8d0c639f18f5923
+
+diff --git a/src/protocols/core/shm_buffer_backing.rs b/src/protocols/core/shm_buffer_backing.rs
+index 04b716b..7c85563 100644
 --- a/src/protocols/core/shm_buffer_backing.rs
 +++ b/src/protocols/core/shm_buffer_backing.rs
-@@ -20,6 +20,7 @@
+@@ -22,6 +22,7 @@ use vulkano::command_buffer::{
  use vulkano::format::Format as VkFormat;
  use vulkano::image::ImageUsage;
  use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
@@ -10,34 +14,33 @@ Keep shared-memory upload resources alive until Vulkan finishes executing them.
  use vulkano::sync::semaphore::{
  	ExternalSemaphoreHandleType, ExternalSemaphoreHandleTypes, Semaphore, SemaphoreCreateInfo,
  };
-@@ -219,11 +220,12 @@
- 			));
- 		}
- 		let buf = cmd_buf.build().unwrap();
-+		let fence = Arc::new(Fence::new(vk.dev.clone(), FenceCreateInfo::default()).unwrap());
- 		vk.queue.with(|mut queue| unsafe {
- 			queue
- 				.submit(
- 					&[SubmitInfo {
--						command_buffers: vec![CommandBufferSubmitInfo::new(buf)],
-+						command_buffers: vec![CommandBufferSubmitInfo::new(buf.clone())],
- 						signal_semaphores: semaphores
- 							.iter()
- 							.cloned()
-@@ -231,9 +233,15 @@
- 							.collect(),
- 						..Default::default()
- 					}],
--					None,
-+					Some(&fence),
- 				)
- 				.unwrap()
-+		});
-+		// A raw submission borrows its command buffer and semaphores until it finishes.
-+		let submitted_semaphores = semaphores.clone();
-+		tokio::task::spawn_blocking(move || {
-+			fence.wait(None).unwrap();
-+			drop((buf, submitted_semaphores));
- 		});
- 		for (upload, semaphore) in uploads.drain(..).zip(semaphores.into_iter()) {
- 			tokio::spawn(async move {
+@@ -273,10 +274,11 @@ fn submit_uploads(vk: &VkContext, uploads: &[DmatexUpload]) -> anyhow::Result<Ve
+ 		)?));
+ 	}
+ 	let buf = cmd_buf.build()?;
++	let fence = Arc::new(Fence::new(vk.dev.clone(), FenceCreateInfo::default())?);
+ 	vk.queue.with(|mut queue| unsafe {
+ 		queue.submit(
+ 			&[SubmitInfo {
+-				command_buffers: vec![CommandBufferSubmitInfo::new(buf)],
++				command_buffers: vec![CommandBufferSubmitInfo::new(buf.clone())],
+ 				signal_semaphores: semaphores
+ 					.iter()
+ 					.cloned()
+@@ -284,9 +286,16 @@ fn submit_uploads(vk: &VkContext, uploads: &[DmatexUpload]) -> anyhow::Result<Ve
+ 					.collect(),
+ 				..Default::default()
+ 			}],
+-			None,
++			Some(&fence),
+ 		)
+ 	})?;
++	let in_flight = semaphores.clone();
++	tokio::task::spawn_blocking(move || {
++		if let Err(e) = fence.wait(None) {
++			tracing::error!("failed to wait for dmatex uploads: {e}");
++		}
++		drop((buf, in_flight));
++	});
+ 	Ok(semaphores)
+ }

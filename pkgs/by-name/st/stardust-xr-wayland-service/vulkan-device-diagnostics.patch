@@ -1,0 +1,112 @@
+vulkan: report the selected Vulkan device and driver
+
+Port of https://github.com/Pandapip1/wayland-service/commit/201028577d534a4c980f17969d1ebe49fbc4287d
+
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1689,6 +1689,7 @@
+  "rand",
+  "rustc-hash",
+  "rustix",
++ "serde_json",
+  "stardust-xr-cme",
+  "stardust-xr-fusion",
+  "stardust-xr-molecules",
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -60,6 +60,7 @@
+ 	"rt-multi-thread",
+ 	"tracing",
+ ] }
++serde_json = "1"
+ tracing = { version = "0.1.44", features = ["async-await"] }
+ tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
+ thiserror = "2.0.17"
+--- a/src/vulkan_ctx.rs
++++ b/src/vulkan_ctx.rs
+@@ -1,3 +1,5 @@
++mod device_diagnostic;
++
+ use anyhow::Context;
+ use std::sync::{Arc, OnceLock};
+
+@@ -73,6 +75,12 @@
+ 				..Default::default()
+ 			},
+ 		)?;
++		if let Err(error) = device_diagnostic::write_selected_device(
++			std::io::stderr().lock(),
++			dev.physical_device().properties(),
++		) {
++			tracing::error!(%error, "Failed to log selected Vulkan device");
++		}
+ 		let queue = queues.next().context("device has no queues")?;
+ 		let cballoc = Arc::new(StandardCommandBufferAllocator::new(
+ 			dev.clone(),
+diff --git a/src/vulkan_ctx/device_diagnostic.rs b/src/vulkan_ctx/device_diagnostic.rs
+new file mode 100644
+index 0000000..233990a
+--- /dev/null
++++ b/src/vulkan_ctx/device_diagnostic.rs
+@@ -0,0 +1,61 @@
++use std::io::{self, Write};
++
++use serde_json::json;
++use vulkano::device::DeviceProperties;
++
++pub(super) fn write_selected_device(
++	mut journal: impl Write,
++	properties: &DeviceProperties,
++) -> io::Result<()> {
++	writeln!(
++		journal,
++		"{}",
++		json!({
++			"event": "vulkan_device_selected",
++			"driverID": properties.driver_id.map(|id| id as i32),
++			"driverName": properties.driver_name,
++			"deviceType": properties.device_type as i32,
++			"deviceName": properties.device_name,
++		})
++	)
++}
++
++#[cfg(test)]
++mod tests {
++	use super::*;
++	use vulkano::device::physical::{DriverId, PhysicalDeviceType};
++
++	#[test]
++	fn selected_device_is_one_escaped_journal_record() {
++		let properties = DeviceProperties {
++			driver_id: Some(DriverId::MesaLLVMpipe),
++			driver_name: Some("driver\n\"name\"".into()),
++			device_type: PhysicalDeviceType::Cpu,
++			device_name: "CPU\r\n\\device\0".into(),
++			..Default::default()
++		};
++		let mut captured = Vec::new();
++		write_selected_device(&mut captured, &properties).unwrap();
++		let line = captured.strip_suffix(b"\n").unwrap();
++		assert!(!line.contains(&b'\n'));
++		assert_eq!(
++			serde_json::from_slice::<serde_json::Value>(line).unwrap(),
++			json!({
++				"event": "vulkan_device_selected",
++				"driverID": DriverId::MesaLLVMpipe as i32,
++				"driverName": properties.driver_name,
++				"deviceType": PhysicalDeviceType::Cpu as i32,
++				"deviceName": properties.device_name,
++			})
++		);
++	}
++
++	#[test]
++	fn unavailable_driver_properties_are_explicitly_null() {
++		let mut captured = Vec::new();
++		write_selected_device(&mut captured, &DeviceProperties::default()).unwrap();
++		let record: serde_json::Value = serde_json::from_slice(&captured).unwrap();
++		assert_eq!(record.get("driverID"), Some(&serde_json::Value::Null));
++		assert_eq!(record.get("driverName"), Some(&serde_json::Value::Null));
++	}
++}

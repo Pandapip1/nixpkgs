@@ -1,11 +1,19 @@
 Use the CPU Vulkan adapter when no Vulkan device owns the server's DRM render node.
 
-When the server renders in software its render node belongs to no Vulkan device, so
-get_physical_device finds nothing and the service panicked. Fall back to the CPU adapter.
+When the server renders in software its render node belongs to no Vulkan device.
+Use the CPU adapter when no device matches, and propagate enumeration errors.
 
 --- a/src/vulkan_ctx.rs
 +++ b/src/vulkan_ctx.rs
-@@ -7,7 +7,8 @@
+@@ -4,11 +4,15 @@
+-use stardust_xr_cme::{dmatex::Dmatex, render_device::RenderDevice};
++use stardust_xr_cme::{
++	dmatex::Dmatex,
++	render_device::{RenderDevice, RenderDevicePhysDevError},
++};
+ use stardust_xr_fusion::client::{Client, ClientHandler};
+ use tracing::{debug, error, info, warn};
+ use vulkano::{
  	VulkanLibrary,
  	command_buffer::allocator::StandardCommandBufferAllocator,
  	device::{
@@ -15,21 +23,19 @@ get_physical_device finds nothing and the service panicked. Fall back to the CPU
  	},
  	instance::{
  		Instance, InstanceExtensions,
-@@ -50,7 +51,16 @@
+@@ -49,7 +53,14 @@
+ 				..Default::default()
  			},
- 		)
- 		.unwrap();
--		let phys_dev = render_dev.get_physical_device(&instance).unwrap();
-+		let phys_dev = render_dev
-+			.get_physical_device(&instance)
-+			.ok()
-+			.or_else(|| {
-+				instance
-+					.enumerate_physical_devices()
-+					.unwrap()
-+					.find(|device| device.properties().device_type == PhysicalDeviceType::Cpu)
-+			})
-+			.unwrap();
+ 		)?;
+-		let phys_dev = render_dev.get_physical_device(&instance)?;
++		let phys_dev = match render_dev.get_physical_device(&instance) {
++			Ok(device) => device,
++			Err(RenderDevicePhysDevError::FailedToFindPhysDev) => instance
++				.enumerate_physical_devices()?
++				.find(|device| device.properties().device_type == PhysicalDeviceType::Cpu)
++				.context("no CPU Vulkan device")?,
++			Err(error) => return Err(error.into()),
++		};
  
  		let queue_family_index = phys_dev
  			.queue_family_properties()
