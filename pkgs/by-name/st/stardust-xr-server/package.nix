@@ -72,7 +72,7 @@ rustPlatform.buildRustPackage (
       hash = "sha256-bfJUN7AXcH5n3VGwAeMOJFyjv2LyoWS24esFB4gqG1c=";
     };
 
-    cargoHash = "sha256-V1w3FvOIY7O1r9KnsvMBe9WrOk22MEDIt4Vfo5Y3ORM=";
+    cargoHash = "sha256-o/vGLYa61Wf/H3Foxun6EhUKnQFfcV97oeO5EHaYyyg=";
     cargoPatches = [ vulkanDeviceDiagnostic ];
     depsExtraArgs.postPatch = sharedReleasePostPatch;
 
