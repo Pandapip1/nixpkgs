@@ -22,10 +22,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   cargoHash = "sha256-I3a0ukTq1QiYYjS+QTNsCQf2Ver2BD8L9zIylkjOAuY=";
 
-  nativeBuildInputs = [ just ];
-
   postInstall = ''
-    APPID=org.stardustxr.Flatland INSTALL_DIR="$out/share" just data/install
+    APPID=org.stardustxr.Flatland INSTALL_DIR="$out/share" ${lib.getExe just} data/install
   '';
 
   __structuredAttrs = true;
