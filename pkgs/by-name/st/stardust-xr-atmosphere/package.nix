@@ -27,10 +27,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   cargoHash = "sha256-In55oip7vV0yHY3SL+WQquOns4nGthrJlQRRS+SFfhw=";
 
-  nativeBuildInputs = [ just ];
-
   postInstall = ''
-    APPID=org.stardustxr.Atmosphere INSTALL_DIR="$out/share" just data/install
+    APPID=org.stardustxr.Atmosphere INSTALL_DIR="$out/share" ${lib.getExe just} data/install
   '';
 
   __structuredAttrs = true;
