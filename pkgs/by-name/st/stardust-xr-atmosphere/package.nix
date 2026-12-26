@@ -20,7 +20,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
     hash = "sha256-polJtH5HHoTlE6IinXJyIUOXrj7IUp50bYkisgBk8m0=";
   };
 
-  patches = [ ./create-environment-dir.patch ];
+  patches = [
+    ./create-environment-dir.patch
+    ./fix-desktop-exec.patch
+  ];
 
   cargoHash = "sha256-In55oip7vV0yHY3SL+WQquOns4nGthrJlQRRS+SFfhw=";
 

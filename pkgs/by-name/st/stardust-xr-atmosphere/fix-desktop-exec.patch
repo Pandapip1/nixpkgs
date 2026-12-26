@@ -1,0 +1,8 @@
+diff --git a/data/org.stardustxr.Atmosphere.desktop b/data/org.stardustxr.Atmosphere.desktop
+--- a/data/org.stardustxr.Atmosphere.desktop
++++ b/data/org.stardustxr.Atmosphere.desktop
+@@ -4,3 +4,3 @@
+ Type=Application
+-Exec=stardust-xr-atmosphere
++Exec=atmosphere show
+ Terminal=false
