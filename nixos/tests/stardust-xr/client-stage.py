@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
@@ -11,8 +12,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = "https://github.com/Pandapip1/nixpkgs.git"
 ROOT = Path.home() / "Projects" / "stardust-xr-client-stage"
@@ -255,6 +258,77 @@ def stage_c(deadline, target):
     root_outputs(deadline, target, f"package-{sha}", realised)
 
 
+def self_test_stage_artifact(base):
+    deadline = Deadline()
+    target = TARGETS["atmosphere"]
+    repository = base / "repository"
+    deadline.run("git", "init", "--quiet", "--template=",
+                 "--initial-branch=stardust-xr-053-clients", str(repository))
+
+    def git(*args):
+        return deadline.run("git", *args, cwd=repository).strip()
+
+    fixture_identity = {
+        "GIT_AUTHOR_NAME": "Stage A fixture",
+        "GIT_AUTHOR_EMAIL": "stage-a@example.invalid",
+        "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
+        "GIT_COMMITTER_NAME": "Stage A fixture",
+        "GIT_COMMITTER_EMAIL": "stage-a@example.invalid",
+        "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z",
+    }
+    with patch.dict(os.environ, fixture_identity):
+        git("commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", "parent")
+        source = repository / "package.nix"
+        pinned_source = '"pinned release"\n'
+        source.write_text(pinned_source)
+        git("add", "--", source.name)
+        git("commit", "--quiet", "--no-gpg-sign", "-m", "pinned release")
+        pinned = git("rev-parse", "HEAD")
+        pinned_tree = git("rev-parse", "HEAD^{tree}")
+        source.write_text('"new branch tip"\n')
+        git("commit", "--quiet", "--no-gpg-sign", "-am", "advance branch tip")
+
+    def source_fields(deadline, checkout, bundle, target):
+        head = deadline.run("git", "rev-parse", "HEAD", cwd=checkout).strip()
+        if head != pinned:
+            fail("Stage A selected the branch tip instead of the pinned revision")
+        tree, bundle_sha = identity(deadline, checkout, bundle)
+        return {"attr": target.attr, "commit": pinned, "tree": tree, "bundle_sha256": bundle_sha}
+
+    with patch.dict(globals(), ROOT=base / "stages", REPO=repository.as_uri(),
+                    COMMIT=pinned, fields=source_fields):
+        with redirect_stdout(io.StringIO()) as report:
+            stage_a(deadline, target)
+        artifact = directory(target)
+        manifest_sha = json.loads(report.getvalue())["manifest"]
+        with patch.dict(APPROVED_MANIFEST_DIGESTS, {target.name: manifest_sha}, clear=True):
+            manifest, _ = checked_manifest(target)
+            verify_manifest(deadline, manifest, target)
+        checkout = artifact / "checkout"
+        if manifest["tree"] != pinned_tree or (checkout / source.name).read_text() != pinned_source:
+            fail("Stage A checkout differs from the pinned source")
+
+        wrong_bundle = base / "wrong.bundle"
+        git("bundle", "create", str(wrong_bundle), "HEAD")
+        try:
+            identity(deadline, checkout, wrong_bundle)
+        except RuntimeError as error:
+            if str(error) != "checkout or bundle semantic identity mismatch":
+                raise
+        else:
+            fail("Stage A artifact accepted a mismatched bundle")
+
+        with patch.dict(APPROVED_MANIFEST_DIGESTS, clear=True):
+            for unapproved in TARGETS.values():
+                try:
+                    checked_manifest(unapproved)
+                except RuntimeError as error:
+                    if str(error) != "no literal independently reviewed manifest digest":
+                        raise
+                else:
+                    fail(f"accepted a manifest without independent approval: {unapproved.name}")
+
+
 def self_test():
     if stage_target("stage-a-atmosphere") != ("a", TARGETS["atmosphere"]):
         fail("stage mapping contract failed")
@@ -298,6 +372,7 @@ def self_test():
         path.write_bytes(raw)
         if digest(path.read_bytes()) != digest(raw):
             fail("canonical manifest contract failed")
+        self_test_stage_artifact(Path(temporary))
     timeout = Deadline(0.01)
     try:
         timeout.run(sys.executable, "-c", "import time; time.sleep(1)")
