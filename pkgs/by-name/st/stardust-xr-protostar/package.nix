@@ -25,6 +25,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
   nativeBuildInputs = [ just ];
 
   postInstall = ''
+    mkdir -p "$out/share"
+    cp -r res/. "$out/share"
     cd hexagon_launcher
     APPID=org.stardustxr.HexagonLauncher INSTALL_DIR="$out/share" just data/install
   '';
